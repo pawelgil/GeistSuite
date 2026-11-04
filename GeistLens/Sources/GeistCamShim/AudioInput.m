@@ -1,7 +1,10 @@
 #import "AudioInput.h"
+#import "AudioRuntimeOutput.h"
 #import "GeistAudioInputBuffer.h"
 #import "Server.h"
+#import "Util.h"
 #import <AudioToolbox/AudioToolbox.h>
+#import <AVFAudio/AVFAudio.h>
 #include <pthread.h>
 #include <stdatomic.h>
 
@@ -59,14 +62,35 @@ void audioInputReceive(const void *bytes, size_t byteCount, uint32_t frames,
     pthread_mutex_unlock(&s_mutex);
 }
 
-static OSStatus inputInstanceNew(AudioComponent component, AudioComponentInstance *instance) {
-    OSStatus status = AudioComponentInstanceNew(component, instance);
-    if (status != noErr || !instance || !*instance || !atomic_load(&s_enabled)) return status;
+static BOOL isNativeIOComponent(AudioComponent component) {
     AudioComponentDescription description = {0};
-    if (AudioComponentGetDescription(component, &description) != noErr ||
-        description.componentType != kAudioUnitType_Output ||
-        (description.componentSubType != kAudioUnitSubType_VoiceProcessingIO &&
-         description.componentSubType != kAudioUnitSubType_RemoteIO)) return status;
+    return AudioComponentGetDescription(component, &description) == noErr &&
+        description.componentType == kAudioUnitType_Output &&
+        (description.componentSubType == kAudioUnitSubType_RemoteIO ||
+         description.componentSubType == kAudioUnitSubType_VoiceProcessingIO);
+}
+
+static void prepareAudioRuntime(void) {
+    static GeistAudioRuntimePreparation *preparation;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ preparation = [GeistAudioRuntimePreparation new]; });
+    NSArray *outputCategories = @[AVAudioSessionCategoryAmbient, AVAudioSessionCategorySoloAmbient,
+                                  AVAudioSessionCategoryPlayback, AVAudioSessionCategoryPlayAndRecord,
+                                  AVAudioSessionCategoryMultiRoute];
+    BOOL outputPermitted = [outputCategories containsObject:AVAudioSession.sharedInstance.category];
+    OSStatus status = [preparation prepareWithOutputPermitted:outputPermitted createOutput:^{
+        // Passing this image's original factory avoids re-entering its own interposition.
+        return [[GeistAudioRuntimeOutput alloc] initWithFactory:AudioComponentInstanceNew];
+    }];
+    if (status != noErr) geistcam_warnf("audio runtime preparation failed: %d; forwarding native component creation", (int)status);
+}
+
+static OSStatus inputInstanceNew(AudioComponent component, AudioComponentInstance *instance) {
+    BOOL trackInput = atomic_load(&s_enabled) && isNativeIOComponent(component);
+    // Complete the simulator's lazy UISound keepalive before an input-capable unit can replace its aggregate.
+    if (instance && trackInput) prepareAudioRuntime();
+    OSStatus status = AudioComponentInstanceNew(component, instance);
+    if (status != noErr || !instance || !*instance || !trackInput) return status;
     pthread_mutex_lock(&s_mutex);
     for (unsigned i = 0; i < 64; i++) {
         if (atomic_load(&s_inputs[i].unit)) continue;
