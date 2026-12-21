@@ -70,7 +70,7 @@ public actor GeistBroadcastSession {
     private var attemptState = BroadcastAttemptState()
     private var lifecycleContinuations: [UUID: AsyncStream<BroadcastLifecycleEvent>.Continuation] = [:]
     private var spawnedAppex: SpawnedAppex?
-    private var finishedDuringLaunch: [UUID: pid_t] = [:]
+    private var finishingLaunch: (id: UUID, pid: pid_t, task: Task<Void, Never>)?
     private var reapTasks: [UUID: Task<Void, Never>] = [:]
     private var disconnectedExtensionPeerPID: pid_t?
     private var micAuthPollTask: Task<Void, Never>?
@@ -179,7 +179,7 @@ public actor GeistBroadcastSession {
         self.additionalExtensionDylibPaths = additionalExtensionDylibPaths
         mediaSources = BroadcastMediaSources(
             simulator: simulatorUDID, simctlSetPath: simctlSetPath,
-            videoCapture: videoCapture, micAudio: micAudio, sink: frameTransport.sink,
+            videoCapture: videoCapture, micAudio: micAudio, makeSink: { frameTransport.sink },
         )
     }
 
@@ -348,8 +348,6 @@ public actor GeistBroadcastSession {
         launchTask?.cancel()
         launchTask = nil
         launchGeneration = nil
-        mediaSources.stopAll()
-        frameTransport.endBroadcast()
         return end
     }
 
@@ -531,56 +529,61 @@ public actor GeistBroadcastSession {
         delegate?.session(self, stateChanged: newState)
     }
 
-    private func connectionEnded(_ connection: Connection, finished: Bool = false) {
+    private func connectionEnded(_ connection: Connection) {
         let process = controlPeers.removeValue(forKey: connection.id)?.process
-        let peerPID = connection.peerPID
         if hostConnection == connection {
-            log.notice("[Session \(hostBundleID)] host connection closed (connection=\(String(describing: connection.id)))")
+            log.notice("[Session \(hostBundleID)] host connection closed")
             hostConnection = nil
         }
-        if extensionConnection == connection {
-            log.notice("[Session \(hostBundleID)] extension connection closed (connection=\(String(describing: connection.id))) activeBroadcasts=\(activeBroadcasts.count) pending=\(pendingBroadcast != nil)")
-            extensionConnection = nil
-            failWriterFaultRequests()
-            let requests = pendingControlRequests.values
-            pendingControlRequests.removeAll()
-            for request in requests {
-                request.resume(throwing: SessionError.notConnected)
-            }
-            // Extension going away with an active broadcast is the only
-            // signal we have that the broadcast actually ended (extension
-            // process died for any reason). Fire the delegate and clean up.
-            for broadcast in activeBroadcasts {
-                endAttempt(reason: .disconnected, processID: process?.pid ?? peerPID)
-                activeBroadcasts.remove(broadcast)
-                pausedBroadcasts.remove(broadcast)
-                delegate?.session(self, broadcastEnded: broadcast)
-                if let hostConnection { send(.broadcastEnded(broadcast), to: hostConnection) }
-            }
-            if let pending = pendingBroadcast {
-                endAttempt(reason: .disconnected, processID: process?.pid ?? peerPID)
-                delegate?.session(self,
-                                  broadcastFailedToStart: pending,
-                                  error: SessionError.extensionDiedBeforeStart)
-                if let hostConnection { send(.broadcastEnded(pending), to: hostConnection) }
-                pendingBroadcast = nil
-            }
-            userConfirmedStart = false
-            mediaSources.setMicEnabled(false)
-            mediaSources.stopVideo()
-            if finished {
-                if let process {
-                    spawner.allowGracefulExit(process)
-                } else if let launchGeneration, let peerPID {
-                    finishedDuringLaunch[launchGeneration] = peerPID
-                }
-                return
-            }
-            if let process {
-                scheduleDisconnectedExtensionReap(process)
-            } else {
-                disconnectedExtensionPeerPID = peerPID
-            }
+        guard extensionConnection == connection else { return }
+        log.notice("[Session \(hostBundleID)] extension disconnected")
+        detachExtension()
+        endAttempt(reason: .disconnected, processID: process?.pid ?? connection.peerPID)
+        notifyInterruptedBroadcasts()
+        if let process {
+            scheduleDisconnectedExtensionReap(process)
+        } else {
+            disconnectedExtensionPeerPID = connection.peerPID
+        }
+    }
+
+    private func detachExtension() {
+        extensionConnection = nil
+        userConfirmedStart = false
+        failWriterFaultRequests()
+        let requests = pendingControlRequests.values
+        pendingControlRequests.removeAll()
+        for request in requests {
+            request.resume(throwing: SessionError.notConnected)
+        }
+    }
+
+    private func notifyInterruptedBroadcasts() {
+        for broadcast in activeBroadcasts {
+            activeBroadcasts.remove(broadcast)
+            pausedBroadcasts.remove(broadcast)
+            delegate?.session(self, broadcastEnded: broadcast)
+            if let hostConnection { send(.broadcastEnded(broadcast), to: hostConnection) }
+        }
+        failPendingStart(SessionError.extensionDiedBeforeStart)
+    }
+
+    private func failPendingStart(_ error: any Error) {
+        guard let pending = pendingBroadcast else { return }
+        pendingBroadcast = nil
+        delegate?.session(self, broadcastFailedToStart: pending, error: error)
+        if let hostConnection { send(.broadcastEnded(pending), to: hostConnection) }
+    }
+
+    private func releaseAcknowledgedExtension(_ connection: Connection) {
+        guard extensionConnection == connection, activeBroadcasts.isEmpty, pendingBroadcast == nil else { return }
+        detachExtension()
+        controlTransport?.shutdown(connection.id)
+        let process = controlPeers.removeValue(forKey: connection.id)?.process
+        if let process {
+            spawner.allowGracefulExit(process)
+        } else if let launchGeneration, let launchTask, let peerPID = connection.peerPID {
+            finishingLaunch = (launchGeneration, peerPID, launchTask)
         }
     }
 
@@ -633,12 +636,15 @@ public actor GeistBroadcastSession {
             mediaSources.setMicEnabled(enabled)
 
         case let .broadcastStarted(broadcast):
-            recordStart(broadcast, from: connection)
+            guard extensionConnection == connection else { return }
+            recordStart(broadcast)
 
         case let .broadcastEnded(broadcast):
+            guard extensionConnection == connection else { return }
             recordEnd(broadcast, from: connection)
 
         case let .extensionTerminated(domain, code, message):
+            guard extensionConnection == connection else { return }
             recordFailure(ExtensionTerminationError(domain: domain, code: code, message: message), from: connection)
 
         case let .controlAck(requestID):
@@ -690,7 +696,10 @@ public actor GeistBroadcastSession {
             send(.begin(broadcast, micDeliveryMode: micDeliveryMode), to: extensionClient)
         }
         guard let id = attemptState.id else { return }
-        mediaSources.startVideo { [weak self] in
+        mediaSources.startVideo { [weak self] reason in
+            if reason == .unavailable {
+                log.warn("Session: lost access to the active display during broadcast \(id)")
+            }
             Task { await self?.requestFinish(for: id) }
         }
         if micEnabled {
@@ -711,8 +720,6 @@ public actor GeistBroadcastSession {
         }
         pendingBroadcast = nil
         userConfirmedStart = false
-        mediaSources.setMicEnabled(false)
-        mediaSources.stopVideo()
     }
 
     private func requestFinish(for id: UUID) {
@@ -726,7 +733,7 @@ public actor GeistBroadcastSession {
         mediaSources.stopAll()
     }
 
-    private func recordStart(_ broadcast: Broadcast, from connection: Connection) {
+    private func recordStart(_ broadcast: Broadcast) {
         if attemptState.id == nil {
             _ = attemptState.begin(processTermination: spawnedAppex?.termination)
         }
@@ -734,7 +741,7 @@ public actor GeistBroadcastSession {
         activeBroadcasts.insert(broadcast)
         delegate?.session(self, broadcastStarted: broadcast)
         pendingBroadcast = nil
-        if let hostConnection, connection != hostConnection {
+        if let hostConnection {
             send(.broadcastStarted(broadcast), to: hostConnection)
         }
     }
@@ -744,17 +751,11 @@ public actor GeistBroadcastSession {
         pausedBroadcasts.remove(broadcast)
         guard wasActive else { return }
         endAttempt(reason: .finished)
-        // The extension exits after its acknowledgement. Its later EOF must not cancel a new attempt.
-        if extensionConnection == connection, activeBroadcasts.isEmpty, pendingBroadcast == nil {
-            controlTransport?.shutdown(connection.id)
-            connectionEnded(connection, finished: true)
-        }
+        releaseAcknowledgedExtension(connection)
         delegate?.session(self, broadcastEnded: broadcast)
-        if let hostConnection, connection != hostConnection {
+        if let hostConnection {
             send(.broadcastEnded(broadcast), to: hostConnection)
         }
-        mediaSources.stopAll()
-        frameTransport.endBroadcast()
     }
 
     private func recordFailure(_ error: ExtensionTerminationError, from connection: Connection) {
@@ -766,18 +767,16 @@ public actor GeistBroadcastSession {
             pausedBroadcasts.remove(broadcast)
             delegate?.session(self, broadcast: broadcast, terminatedWithError: error)
             if let hostConnection { send(.broadcastEnded(broadcast), to: hostConnection) }
-        } else if let pending = pendingBroadcast {
-            delegate?.session(self, broadcastFailedToStart: pending, error: error)
-            if let hostConnection { send(.broadcastEnded(pending), to: hostConnection) }
-            pendingBroadcast = nil
+        } else {
+            failPendingStart(error)
         }
-        userConfirmedStart = false
-        mediaSources.setMicEnabled(false)
-        mediaSources.stopVideo()
+        releaseAcknowledgedExtension(connection)
     }
 
     @discardableResult
     private func endAttempt(reason: BroadcastEnd.Reason, processID: Int32? = nil) -> BroadcastEnd? {
+        mediaSources.stopAll()
+        frameTransport.endBroadcast()
         guard let end = attemptState.end(
             reason: reason, processID: processID ?? extensionProcessID,
         ) else { return nil }
@@ -809,7 +808,12 @@ public actor GeistBroadcastSession {
         log.notice("[Session \(hostBundleID)] armBroadcast: spawning extension \(extensionContext.bundleID)")
         let attempt = attemptState.begin()
         launchGeneration = attempt.id
-        launchTask = Task { [weak self] in await self?.launchExtension(attempt: attempt) }
+        // An extension can acknowledge before spawn returns. Release its writer before the next spawn reaps stale processes.
+        let priorLaunch = finishingLaunch?.task
+        launchTask = Task { [weak self] in
+            await priorLaunch?.value
+            await self?.launchExtension(attempt: attempt)
+        }
     }
 
     private func pollMicAuth() async {
@@ -836,16 +840,11 @@ public actor GeistBroadcastSession {
 
     private func launchExtension(attempt: BroadcastAttemptState.Attempt) async {
         let generation = attempt.id
-        defer { finishedDuringLaunch[generation] = nil }
+        defer { finishLaunch(generation: generation) }
         do {
-            guard launchGeneration == generation,
-                  !Task.isCancelled,
-                  state == .listening else { return }
-            guard let stagingTask = stagedAppex else { return }
-            let staged = try await stagingTask.value
-            guard launchGeneration == generation,
-                  !Task.isCancelled,
-                  state == .listening else { return }
+            guard isCurrentLaunch(generation), let stagedAppex else { return }
+            let staged = try await stagedAppex.value
+            guard isCurrentLaunch(generation) else { return }
             let process = try await spawner.spawn(
                 stagedAppex: staged,
                 simulatorUDID: simulator,
@@ -853,45 +852,48 @@ public actor GeistBroadcastSession {
                 environment: extensionLaunchEnv(),
             )
             attempt.forwardTermination(from: process.termination)
-            if finishedDuringLaunch[generation] == process.pid {
-                spawner.allowGracefulExit(process)
-                finishLaunch(generation: generation)
-                return
-            }
-            guard launchGeneration == generation,
-                  !Task.isCancelled,
-                  state == .listening
-            else {
-                await spawner.terminate(process)
-                return
-            }
-            spawnedAppex = process
-            announceProcess()
-            for peer in controlPeers.values {
-                associateControlProcessIfKnown(peer.connection)
-            }
-            if disconnectedExtensionPeerPID == process.pid {
-                disconnectedExtensionPeerPID = nil
-                scheduleDisconnectedExtensionReap(process)
-            }
-            finishLaunch(generation: generation)
+            await registerProcess(process, generation: generation)
         } catch {
-            guard launchGeneration == generation else { return }
-            log.warn("Session: launchExtension failed: \(error)")
-            let failure = error as NSError
-            endAttempt(reason: .failed(ExtensionTerminationError(
-                domain: failure.domain, code: failure.code, message: failure.localizedDescription,
-            )))
-            if let pending = pendingBroadcast {
-                delegate?.session(self, broadcastFailedToStart: pending, error: error)
-            }
-            pendingBroadcast = nil
-            userConfirmedStart = false
-            finishLaunch(generation: generation)
+            if isCurrentLaunch(generation) { failLaunch(error) }
         }
     }
 
+    private func isCurrentLaunch(_ generation: UUID) -> Bool {
+        launchGeneration == generation && !Task.isCancelled && state == .listening
+    }
+
+    private func registerProcess(_ process: SpawnedAppex, generation: UUID) async {
+        if finishingLaunch?.id == generation, finishingLaunch?.pid == process.pid {
+            spawner.allowGracefulExit(process)
+            return
+        }
+        guard isCurrentLaunch(generation) else {
+            await spawner.terminate(process)
+            return
+        }
+        spawnedAppex = process
+        announceProcess()
+        for peer in controlPeers.values {
+            associateControlProcessIfKnown(peer.connection)
+        }
+        if disconnectedExtensionPeerPID == process.pid {
+            disconnectedExtensionPeerPID = nil
+            scheduleDisconnectedExtensionReap(process)
+        }
+    }
+
+    private func failLaunch(_ error: any Error) {
+        log.warn("Session: launchExtension failed: \(error)")
+        let failure = error as NSError
+        endAttempt(reason: .failed(ExtensionTerminationError(
+            domain: failure.domain, code: failure.code, message: failure.localizedDescription,
+        )))
+        failPendingStart(error)
+        userConfirmedStart = false
+    }
+
     private func finishLaunch(generation: UUID) {
+        if finishingLaunch?.id == generation { finishingLaunch = nil }
         guard launchGeneration == generation else { return }
         launchTask = nil
         launchGeneration = nil

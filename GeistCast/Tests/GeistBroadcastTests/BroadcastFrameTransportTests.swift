@@ -26,6 +26,27 @@ struct BroadcastFrameTransportTests {
         expectVideo(video, matching: next, fill: 34)
     }
 
+    @Test func endBroadcast_LateProducerCallback_CannotWriteIntoNextBroadcast() async throws {
+        let sut = createSUT()
+        defer { sut.stop() }
+        try sut.start(onFatalFailure: {})
+        let previous = sut.sink
+        sut.endBroadcast()
+
+        try previous.sendVideo(makeVideo(fill: 17))
+        try previous.sendMicAudio(makeAudio(sample: 1))
+        let next = try makeVideo(fill: 34)
+        sut.sink.sendVideo(next)
+        try sut.sink.sendMicAudio(makeAudio(sample: 2))
+
+        let client = try connect(to: sut.path)
+        defer { close(client) }
+        let samples = try await readAudioSamples(count: 1, from: client)
+        #expect(samples == [2])
+        let video = try await readFrame(from: client)
+        expectVideo(video, matching: next, fill: 34)
+    }
+
     @Test func endBroadcast_ConnectedExtension_ReleasesClientAndKeepsListener() async throws {
         let sut = createSUT()
         defer { sut.stop() }

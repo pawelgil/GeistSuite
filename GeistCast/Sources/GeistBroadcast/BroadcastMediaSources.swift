@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import SimulatorScreenCapture
 
 final class BroadcastMediaSources {
     // MARK: Properties
@@ -8,7 +9,7 @@ final class BroadcastMediaSources {
     private let simctlSetPath: String?
     private let videoCapture: VideoCaptureConfig
     private var micAudio: MicAudioConfig
-    private let sink: any BroadcastSink
+    private let makeSink: () -> any BroadcastSink
     private var videoSource: (any BroadcastSource)?
     private var micSource: (any BroadcastSource)?
 
@@ -42,21 +43,21 @@ final class BroadcastMediaSources {
 
     init(
         simulator: String, simctlSetPath: String?, videoCapture: VideoCaptureConfig,
-        micAudio: MicAudioConfig, sink: any BroadcastSink,
+        micAudio: MicAudioConfig, makeSink: @escaping () -> any BroadcastSink,
     ) {
         self.simulator = simulator
         self.simctlSetPath = simctlSetPath
         self.videoCapture = videoCapture
         self.micAudio = micAudio
-        self.sink = sink
+        self.makeSink = makeSink
     }
 
     // MARK: Functions
 
-    func startVideo(onDisplayChange: @escaping @Sendable () -> Void = {}) {
-        guard videoSource == nil, let source = makeVideoSource(onDisplayChange: onDisplayChange) else { return }
+    func startVideo(onInvalidation: @escaping @Sendable (DisplayInvalidation) -> Void = { _ in }) {
+        guard videoSource == nil, let source = makeVideoSource(onInvalidation: onInvalidation) else { return }
         do {
-            try source.start(into: sink)
+            try source.start(into: makeSink())
             videoSource = source
         } catch {
             log.warn("Session: video source start failed: \(error)")
@@ -82,7 +83,7 @@ final class BroadcastMediaSources {
         micAudio = config
     }
 
-    private func makeVideoSource(onDisplayChange: @escaping @Sendable () -> Void) -> (any BroadcastSource)? {
+    private func makeVideoSource(onInvalidation: @escaping @Sendable (DisplayInvalidation) -> Void) -> (any BroadcastSource)? {
         switch videoCapture {
         case .simulatorScreen:
             guard let udid = UUID(uuidString: simulator) else {
@@ -91,7 +92,7 @@ final class BroadcastMediaSources {
             }
             do {
                 return try SimulatorScreenBroadcastSource(
-                    udid: udid, simctlSetPath: simctlSetPath, onDisplayChange: onDisplayChange
+                    udid: udid, simctlSetPath: simctlSetPath, onInvalidation: onInvalidation
                 )
             } catch {
                 log.warn("Session: simulator-screen capture init failed: \(error)")
@@ -112,7 +113,7 @@ final class BroadcastMediaSources {
         }
         guard let source else { return }
         do {
-            try source.start(into: sink)
+            try source.start(into: makeSink())
             micSource = source
         } catch {
             log.warn("Session: mic source attach failed: \(error)")

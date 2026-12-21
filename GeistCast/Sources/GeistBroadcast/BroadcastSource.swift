@@ -11,6 +11,12 @@ protocol BroadcastSource: AnyObject, Sendable {
 }
 
 protocol BroadcastSink: AnyObject, Sendable {
-    func sendVideo(_ pixelBuffer: CVPixelBuffer)
+    func sendVideo(_ frame: BroadcastVideoFrame)
     func sendMicAudio(_ samples: AVAudioPCMBuffer)
+}
+
+extension BroadcastSink {
+    func sendVideo(_ pixelBuffer: CVPixelBuffer) {
+        sendVideo(BroadcastVideoFrame(pixelBuffer: pixelBuffer, orientation: nil))
+    }
 }

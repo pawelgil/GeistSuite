@@ -6,11 +6,11 @@ import Synchronization
 final class DisplayMonitor: @unchecked Sendable {
     private let selection: Mutex<DisplaySelection>
     private let ready = DispatchSemaphore(value: 0)
-    private let finish: @Sendable () -> Void
+    private let onInvalidation: @Sendable (DisplayInvalidation) -> Void
     private var subscription: GeistDisplaySubscription?
 
-    init(device: SimDevice, builtIn: Set<UInt32>, finish: @escaping @Sendable () -> Void) throws {
-        self.finish = finish
+    init(device: SimDevice, builtIn: Set<UInt32>, onInvalidation: @escaping @Sendable (DisplayInvalidation) -> Void) throws {
+        self.onInvalidation = onInvalidation
         selection = Mutex(DisplaySelection(builtIn: builtIn))
         subscription = GeistDisplaySubscription(device: device) { [weak self] ids in
             self?.receive(ids?.map(\.uint32Value))
@@ -26,13 +26,17 @@ final class DisplayMonitor: @unchecked Sendable {
         selection.withLock { $0.ended ? nil : $0.screenID }
     }
 
+    func invalidate() {
+        receive(nil)
+    }
+
     private func receive(_ ids: [UInt32]?) {
         let event = selection.withLock { $0.receive(ids) }
         switch event {
         case .selected: ready.signal()
-        case .finish:
+        case let .invalidated(reason):
             ready.signal()
-            finish()
+            onInvalidation(reason)
         case .unchanged: break
         }
     }

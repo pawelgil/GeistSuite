@@ -121,7 +121,7 @@ struct BroadcastMediaSourcesTests {
     ) -> BroadcastMediaSources {
         BroadcastMediaSources(
             simulator: UUID().uuidString, simctlSetPath: nil,
-            videoCapture: video, micAudio: mic, sink: DummySink(),
+            videoCapture: video, micAudio: mic, makeSink: { DummySink() },
         )
     }
 }
@@ -185,6 +185,6 @@ private final class FailingMicProducerStub: MicAudioProducer {
 }
 
 private final class DummySink: BroadcastSink {
-    func sendVideo(_: CVPixelBuffer) {}
+    func sendVideo(_: BroadcastVideoFrame) {}
     func sendMicAudio(_: AVAudioPCMBuffer) {}
 }

@@ -76,21 +76,12 @@ final class BoundedFrameQueue<Element: Sendable>: @unchecked Sendable {
         return .received(entry.element)
     }
 
-    func discardPending() {
-        condition.lock(); defer { condition.unlock() }
-        clearEntries()
-    }
-
     func close() {
         condition.lock(); defer { condition.unlock() }
         isClosed = true
-        clearEntries()
-        condition.broadcast()
-    }
-
-    private func clearEntries() {
         items.removeAll()
         occupiedWeight = 0
+        condition.broadcast()
     }
 }
 

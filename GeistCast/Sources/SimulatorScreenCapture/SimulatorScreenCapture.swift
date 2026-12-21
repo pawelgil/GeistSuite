@@ -46,12 +46,12 @@ public final class SimulatorScreenCapture: @unchecked Sendable {
 
     /// Replaces any prior handler.
     public func start(deliveringTo handler: @escaping FrameHandler) throws {
-        try start(deliveringTo: handler, onDisplayChange: {})
+        try start(deliveringTo: handler, onInvalidation: { _ in })
     }
 
     package func start(deliveringTo handler: @escaping FrameHandler,
-                       onDisplayChange: @escaping @Sendable () -> Void) throws {
-        let fresh = try ScreenCallbackRegistrar(device: device, queue: registrarQueue, finish: onDisplayChange)
+                       onInvalidation: @escaping @Sendable (DisplayInvalidation) -> Void) throws {
+        let fresh = try ScreenCallbackRegistrar(device: device, queue: registrarQueue, onInvalidation: onInvalidation)
         let previous = registrar.withLock { current in
             let old = current
             current = fresh

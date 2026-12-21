@@ -24,7 +24,8 @@ final class SessionBroadcastSink: BroadcastSink {
 
     // MARK: Static Functions
 
-    private static func encodeVideo(_ pixelBuffer: CVPixelBuffer) -> Data? {
+    private static func encodeVideo(_ frame: BroadcastVideoFrame) -> Data? {
+        let pixelBuffer = frame.pixelBuffer
         let lockResult = CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
         guard lockResult == kCVReturnSuccess else { return nil }
         defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
@@ -68,9 +69,8 @@ final class SessionBroadcastSink: BroadcastSink {
             }
         }
 
-        let orientation = CVBufferCopyAttachment(pixelBuffer, DuoBroadcastVideo.orientationKey, nil) as? NSNumber
         let header = FrameHeader.video(
-            orientation: orientation?.uint32Value ?? 0,
+            orientation: frame.orientation?.rawValue ?? 0,
             pixelFormatFourCC: UInt32(fourCC),
             width: width,
             height: height,
@@ -151,8 +151,8 @@ final class SessionBroadcastSink: BroadcastSink {
 
     // MARK: Functions
 
-    func sendVideo(_ pixelBuffer: CVPixelBuffer) {
-        guard let payload = Self.encodeVideo(pixelBuffer) else { return }
+    func sendVideo(_ frame: BroadcastVideoFrame) {
+        guard let payload = Self.encodeVideo(frame) else { return }
         _ = videoQueue.enqueueOrDropNewest(payload)
     }
 
