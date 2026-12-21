@@ -11,7 +11,7 @@ struct DuoBroadcastVideoTests {
         let converter = DuoBroadcastVideo()
         for (width, height, outputHeight) in [(1398, 2034, 1572), (1878, 2670, 1536), (2007, 2853, 1536)] {
             let frame = try pixelBuffer(width, height)
-            let output = try #require(converter.convert(frame, interfaceOrientation: 1)).pixelBuffer
+            let output = try #require(converter.convert(frame, screenOrientation: 1)).pixelBuffer
             #expect(CVPixelBufferGetWidth(output) == 1080)
             #expect(CVPixelBufferGetHeight(output) == outputHeight)
             #expect(CVPixelBufferGetPixelFormatType(output) == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange)
@@ -20,11 +20,11 @@ struct DuoBroadcastVideoTests {
     }
 
     @Test
-    func sendVideo_InterfaceRotation_PreservesOrientationThroughWire() throws {
+    func sendVideo_ScreenRotation_PreservesOrientationThroughWire() throws {
         let converter = DuoBroadcastVideo()
         let input = try pixelBuffer(128, 192)
-        for (interface, expected): (UInt32, UInt32) in [(1, 1), (2, 3), (3, 6), (4, 8), (0, 1)] {
-            let converted = try #require(converter.convert(input, interfaceOrientation: interface))
+        for (screen, expected): (UInt32, UInt32) in [(1, 1), (2, 3), (3, 8), (4, 6), (0, 1)] {
+            let converted = try #require(converter.convert(input, screenOrientation: screen))
             let header = try send(converted)
             #expect(header.videoOrientation == expected)
             #expect(header.pixelFormatFourCC == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange)

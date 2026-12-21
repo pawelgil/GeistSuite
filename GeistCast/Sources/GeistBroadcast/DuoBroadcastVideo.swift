@@ -44,7 +44,7 @@ final class DuoBroadcastVideo: Sendable {
 
     private let converter = OSAllocatedUnfairLock<Converter?>(uncheckedState: nil)
 
-    func convert(_ source: CVPixelBuffer, interfaceOrientation: UInt32) -> BroadcastVideoFrame? {
+    func convert(_ source: CVPixelBuffer, screenOrientation: UInt32) -> BroadcastVideoFrame? {
         let width = CVPixelBufferGetWidth(source)
         let height = CVPixelBufferGetHeight(source)
         let result = converter.withLockUnchecked { current in
@@ -54,10 +54,11 @@ final class DuoBroadcastVideo: Sendable {
             return current?.transfer(source)
         }
         guard let result else { return nil }
-        let orientation: CGImagePropertyOrientation = switch interfaceOrientation {
+        // CoreSimulator reports 3 for UIKit orientation 4 and vice versa on landscape panels.
+        let orientation: CGImagePropertyOrientation = switch screenOrientation {
         case 2: .down
-        case 3: .right
-        case 4: .left
+        case 3: .left
+        case 4: .right
         default: .up
         }
         return BroadcastVideoFrame(pixelBuffer: result, orientation: orientation)

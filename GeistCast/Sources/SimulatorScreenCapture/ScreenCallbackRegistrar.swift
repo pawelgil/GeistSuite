@@ -72,7 +72,7 @@ final class ScreenCallbackRegistrar: @unchecked Sendable {
             var frame = frame
             if let monitor {
                 guard monitor.screenID != nil else { return }
-                frame.duoInterfaceOrientation = orientation.withLock { $0 }
+                frame.duoScreenOrientation = orientation.withLock { $0 }
             }
             handler(frame)
         }

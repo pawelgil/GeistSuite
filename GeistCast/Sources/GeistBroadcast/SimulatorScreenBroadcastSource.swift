@@ -15,11 +15,11 @@ final class SimulatorScreenBroadcastSource: BroadcastSource {
     func start(into sink: any BroadcastSink) throws {
         let video = DuoBroadcastVideo()
         try capture.start(deliveringTo: { frame in
-            guard let orientation = frame.duoInterfaceOrientation else {
+            guard let orientation = frame.duoScreenOrientation else {
                 sink.sendVideo(frame.pixelBuffer)
                 return
             }
-            if let converted = video.convert(frame.pixelBuffer, interfaceOrientation: orientation) {
+            if let converted = video.convert(frame.pixelBuffer, screenOrientation: orientation) {
                 sink.sendVideo(converted)
             }
         }, onInvalidation: onInvalidation)

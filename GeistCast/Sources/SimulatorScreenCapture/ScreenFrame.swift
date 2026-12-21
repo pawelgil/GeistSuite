@@ -3,7 +3,7 @@ import CoreVideo
 /// @unchecked Sendable: properties are immutable; `CVPixelBuffer` is
 /// thread-safe but lacks `Sendable`.
 public struct ScreenFrame: @unchecked Sendable {
-    package internal(set) var duoInterfaceOrientation: UInt32?
+    package internal(set) var duoScreenOrientation: UInt32?
     public let pixelBuffer: CVPixelBuffer
     /// Nanoseconds since the underlying frame source started delivering.
     public let timestampNs: Int64
