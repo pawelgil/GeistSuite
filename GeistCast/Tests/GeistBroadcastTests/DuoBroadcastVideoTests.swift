@@ -1,4 +1,6 @@
+import CoreMedia
 import CoreVideo
+import GeistBroadcastShimCore
 import Foundation
 import Testing
 @testable import GeistBroadcast
@@ -35,6 +37,32 @@ struct DuoBroadcastVideoTests {
         let header = try send(pixelBuffer(128, 192))
         #expect(header.videoOrientation == 0)
         #expect(header.pixelFormatFourCC == kCVPixelFormatType_32BGRA)
+    }
+
+    @Test
+    func createVideoSample_DuoFrame_AttachesNonPropagatingOrientation() throws {
+        let input = try pixelBuffer(128, 192)
+        let pts = CMTime(value: 12, timescale: 5)
+        let key = "orientation" as CFString
+        let sample = try #require(GC_CreateVideoSample(input, pts, 8, key))
+        var mode = kCMAttachmentMode_ShouldPropagate
+        let value = CMGetAttachment(sample, key: key, attachmentModeOut: &mode) as? NSNumber
+        #expect(value?.uint32Value == 8)
+        #expect(mode == kCMAttachmentMode_ShouldNotPropagate)
+        #expect(!sample.duration.isValid)
+        #expect(sample.presentationTimeStamp == pts)
+        #expect(CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) == nil)
+    }
+
+    @Test
+    func createVideoSample_OrdinaryVideo_KeepsLegacyTimingAndDisplayFlag() throws {
+        let input = try pixelBuffer(128, 192)
+        let key = "orientation" as CFString
+        let sample = try #require(GC_CreateVideoSample(input, .zero, 0, key))
+        #expect(CMGetAttachment(sample, key: key, attachmentModeOut: nil) == nil)
+        #expect(sample.duration == CMTime(value: 1, timescale: 30))
+        let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[String: Bool]]
+        #expect(attachments?.first?[kCMSampleAttachmentKey_DisplayImmediately as String] == true)
     }
 
     private func send(_ frame: CVPixelBuffer) throws -> FrameHeader {

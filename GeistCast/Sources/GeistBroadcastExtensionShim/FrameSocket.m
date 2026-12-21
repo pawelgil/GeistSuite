@@ -3,6 +3,7 @@
 #import "ShimLog.h"
 #import "SocketIO.h"
 #import "Wire.h"
+#import "VideoSample.h"
 
 #import <Foundation/Foundation.h>
 #import <CoreMedia/CoreMedia.h>
@@ -167,31 +168,10 @@ static CMSampleBufferRef BuildVideoSampleBuffer(const geistcast_frame_header_t *
     if (!pb) return NULL;
 
     CMTime hostTime = CMClockGetTime(CMClockGetHostTimeClock());
-    CMSampleTimingInfo timing = {0};
-    timing.presentationTimeStamp = hostTime;
-    timing.duration = hdr->videoOrientation ? kCMTimeInvalid : CMTimeMake(1, 30);
-    timing.decodeTimeStamp = kCMTimeInvalid;
-
-    CMVideoFormatDescriptionRef fmtDesc = NULL;
-    OSStatus s = CMVideoFormatDescriptionCreateForImageBuffer(kCFAllocatorDefault, pb, &fmtDesc);
-    if (s != noErr || !fmtDesc) { CVPixelBufferRelease(pb); return NULL; }
-
-    CMSampleBufferRef out = NULL;
-    s = CMSampleBufferCreateForImageBuffer(kCFAllocatorDefault, pb, true, NULL, NULL,
-                                           fmtDesc, &timing, &out);
-    CFRelease(fmtDesc);
+    CMSampleBufferRef out = GC_CreateVideoSample(pb, hostTime, hdr->videoOrientation,
+                                                 (__bridge CFStringRef)RPVideoSampleOrientationKey);
     CVPixelBufferRelease(pb);
-    if (s != noErr) { GC_ERR("CMSampleBufferCreateForImageBuffer failed: %d", (int)s); return NULL; }
-
-    if (hdr->videoOrientation) {
-        CMSetAttachment(out, (__bridge CFStringRef)RPVideoSampleOrientationKey,
-                        (__bridge CFNumberRef)@(hdr->videoOrientation), kCMAttachmentMode_ShouldPropagate);
-    }
-    CFArrayRef attachments = CMSampleBufferGetSampleAttachmentsArray(out, true);
-    if (attachments && CFArrayGetCount(attachments) > 0) {
-        CFMutableDictionaryRef d = (CFMutableDictionaryRef)CFArrayGetValueAtIndex(attachments, 0);
-        CFDictionarySetValue(d, kCMSampleAttachmentKey_DisplayImmediately, kCFBooleanTrue);
-    }
+    if (!out) GC_ERR("failed to create video sample");
     return out;
 }
 

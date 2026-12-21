@@ -4,6 +4,9 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "AppGroupContainerAliases.h"
+#ifdef __OBJC__
+#import "VideoSample.h"
+#endif
 
 // Wire frame header magic, little-endian 'GCST'. Both the host (Swift) and
 // the simulator-side shim (Obj-C) verify against this exact value; the
