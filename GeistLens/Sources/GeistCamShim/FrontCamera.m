@@ -65,15 +65,21 @@ static void refreshFrontCamera(void) {
     }
 }
 
+void refreshFrontCameraForSession(void) {
+    if (!originalActive) return;
+    dispatch_async(dispatch_get_main_queue(), ^{ refreshFrontCamera(); });
+}
+
 void installFrontCameraHooks(void) {
     if (![NSProcessInfo.processInfo.environment[@"SIMULATOR_MODEL_IDENTIFIER"] isEqual:@"iPhone19,4"]) return;
     swizzleMethod(@"AVCaptureDevice", NSSelectorFromString(@"_exposesOmahaConstituentDevices"),
                   (IMP)exposesConstituents, &originalExposes);
     swizzleMethod(@"AVCaptureFigVideoDevice", @selector(activePrimaryConstituentDevice),
                   (IMP)activeConstituent, &originalActive);
-    for (NSString *name in @[UISceneDidActivateNotification, @"UIWindowDidMoveToScreenNotification"]) {
+    for (NSString *name in @[UISceneWillConnectNotification, UISceneDidActivateNotification,
+                             @"UIWindowDidMoveToScreenNotification"]) {
         [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
-            dispatch_async(dispatch_get_main_queue(), ^{ refreshFrontCamera(); });
+            refreshFrontCameraForSession();
         }];
     }
 }

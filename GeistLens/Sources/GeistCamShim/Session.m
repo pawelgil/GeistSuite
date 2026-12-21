@@ -1,5 +1,6 @@
 #import "Session.h"
 #import "ActiveFormat.h"
+#import "FrontCamera.h"
 #import "GMMediaFaults.h"
 #import "Metadata.h"
 #import "OutputBinding.h"
@@ -273,6 +274,7 @@ static void swiz_startRunning(id self, SEL _cmd) {
             [s_cameraStack addObject:identifier];
         }
     }
+    refreshFrontCameraForSession();
     geistcam_debugf("tracked session %p (start)", self);
     [self willChangeValueForKey:@"running"];
     [self didChangeValueForKey:@"running"];
