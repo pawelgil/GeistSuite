@@ -140,7 +140,7 @@ private final class AudioDeliverySpy: BroadcastSink {
 
     // MARK: Functions
 
-    func sendVideo(_: CVPixelBuffer) {}
+    func sendVideo(_: BroadcastVideoFrame) {}
 
     func sendMicAudio(_: AVAudioPCMBuffer) {
         deliveries.yield(.buffer)
@@ -225,7 +225,7 @@ private final class AudioTimingSinkSpy: BroadcastSink {
 
     // MARK: Functions
 
-    func sendVideo(_: CVPixelBuffer) {}
+    func sendVideo(_: BroadcastVideoFrame) {}
 
     func sendMicAudio(_ samples: AVAudioPCMBuffer) {
         let received = ProcessInfo.processInfo.systemUptime

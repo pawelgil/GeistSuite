@@ -19,8 +19,8 @@ final class SimulatorScreenBroadcastSource: BroadcastSource {
                 sink.sendVideo(frame.pixelBuffer)
                 return
             }
-            if let buffer = video.convert(frame.pixelBuffer, interfaceOrientation: orientation) {
-                sink.sendVideo(buffer)
+            if let converted = video.convert(frame.pixelBuffer, interfaceOrientation: orientation) {
+                sink.sendVideo(converted)
             }
         }, onDisplayChange: onDisplayChange)
     }

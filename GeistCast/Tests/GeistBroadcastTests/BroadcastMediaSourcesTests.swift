@@ -185,6 +185,6 @@ private final class FailingMicProducerStub: MicAudioProducer {
 }
 
 private final class DummySink: BroadcastSink {
-    func sendVideo(_: CVPixelBuffer) {}
+    func sendVideo(_: BroadcastVideoFrame) {}
     func sendMicAudio(_: AVAudioPCMBuffer) {}
 }

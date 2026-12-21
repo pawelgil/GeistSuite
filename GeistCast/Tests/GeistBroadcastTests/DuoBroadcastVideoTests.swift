@@ -11,7 +11,7 @@ struct DuoBroadcastVideoTests {
         let converter = DuoBroadcastVideo()
         for (width, height, outputHeight) in [(1398, 2034, 1572), (1878, 2670, 1536), (2007, 2853, 1536)] {
             let frame = try pixelBuffer(width, height)
-            let output = try #require(converter.convert(frame, interfaceOrientation: 1))
+            let output = try #require(converter.convert(frame, interfaceOrientation: 1)).pixelBuffer
             #expect(CVPixelBufferGetWidth(output) == 1080)
             #expect(CVPixelBufferGetHeight(output) == outputHeight)
             #expect(CVPixelBufferGetPixelFormatType(output) == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange)
@@ -34,7 +34,7 @@ struct DuoBroadcastVideoTests {
 
     @Test
     func sendVideo_UnconvertedInput_PreservesOriginalFormat() throws {
-        let header = try send(pixelBuffer(128, 192))
+        let header = try send(BroadcastVideoFrame(pixelBuffer: pixelBuffer(128, 192), orientation: nil))
         #expect(header.videoOrientation == 0)
         #expect(header.pixelFormatFourCC == kCVPixelFormatType_32BGRA)
     }
@@ -65,7 +65,7 @@ struct DuoBroadcastVideoTests {
         #expect(attachments?.first?[kCMSampleAttachmentKey_DisplayImmediately as String] == true)
     }
 
-    private func send(_ frame: CVPixelBuffer) throws -> FrameHeader {
+    private func send(_ frame: BroadcastVideoFrame) throws -> FrameHeader {
         let queue = BoundedFrameQueue<Data>(capacity: 1)
         SessionBroadcastSink(videoQueue: queue, micQueue: .init(capacity: 1)).sendVideo(frame)
         guard case let .received(bytes) = queue.dequeue(timeoutSeconds: 0) else { throw Failure.missingFrame }

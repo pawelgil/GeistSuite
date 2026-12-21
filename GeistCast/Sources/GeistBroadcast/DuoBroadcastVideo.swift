@@ -1,5 +1,6 @@
 import CoreVideo
 import Foundation
+import ImageIO
 import os
 import VideoToolbox
 
@@ -41,10 +42,9 @@ final class DuoBroadcastVideo: Sendable {
         }
     }
 
-    static var orientationKey: CFString { "GeistCast.DuoOrientation" as CFString }
     private let converter = OSAllocatedUnfairLock<Converter?>(uncheckedState: nil)
 
-    func convert(_ source: CVPixelBuffer, interfaceOrientation: UInt32) -> CVPixelBuffer? {
+    func convert(_ source: CVPixelBuffer, interfaceOrientation: UInt32) -> BroadcastVideoFrame? {
         let width = CVPixelBufferGetWidth(source)
         let height = CVPixelBufferGetHeight(source)
         let result = converter.withLockUnchecked { current in
@@ -54,13 +54,12 @@ final class DuoBroadcastVideo: Sendable {
             return current?.transfer(source)
         }
         guard let result else { return nil }
-        let orientation: UInt32 = switch interfaceOrientation {
-        case 2: 3
-        case 3: 6
-        case 4: 8
-        default: 1
+        let orientation: CGImagePropertyOrientation = switch interfaceOrientation {
+        case 2: .down
+        case 3: .right
+        case 4: .left
+        default: .up
         }
-        CVBufferSetAttachment(result, Self.orientationKey, NSNumber(value: orientation), .shouldNotPropagate)
-        return result
+        return BroadcastVideoFrame(pixelBuffer: result, orientation: orientation)
     }
 }
