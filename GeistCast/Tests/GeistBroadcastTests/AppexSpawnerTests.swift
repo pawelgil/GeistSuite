@@ -41,6 +41,25 @@ struct AppexSpawnerTests {
     }
 
     @Test
+    func spawn_AfterGracefulFinish_LeavesWriterAliveUntilExit() async throws {
+        let boundary = FakeSpawnBoundary()
+        let killer = ProcessKillRecorder()
+        let tracker = ArtifactReleaseTracker()
+        let sut = makeSUT(boundary: boundary, killer: killer)
+        let first = try await spawn(sut, releaseTracker: tracker)
+        sut.allowGracefulExit(first)
+
+        let next = try await spawn(sut, releaseTracker: tracker)
+
+        #expect(killer.processes.isEmpty)
+        #expect(tracker.releaseCount == 0)
+        boundary.terminate(call: 0)
+        #expect(tracker.releaseCount == 1)
+        await sut.terminate(next)
+        #expect(killer.processes == [next])
+    }
+
+    @Test
     func terminationBeforeSpawnReturnsDoesNotInstallFinishedProcess() async throws {
         let killer = ProcessKillRecorder()
         let sut = AppexSpawner(

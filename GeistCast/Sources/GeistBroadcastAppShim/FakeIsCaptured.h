@@ -6,7 +6,7 @@ BOOL GC_FakeCaptured(void);
 void GC_SetFakeCaptured(BOOL on);
 NSDate *GC_GetRecordingStartDate(void);
 void GC_SetRecordingStartDate(NSDate *date);
-void GC_PostScreenCapturedChange(void);
+extern NSNotificationName const GCRecordingStateDidChange;
 void GC_InstallIsCapturedSwizzle(void);
 
 BOOL GC_MicEnabled(void);

@@ -68,7 +68,9 @@ final class SessionBroadcastSink: BroadcastSink {
             }
         }
 
+        let orientation = CVBufferCopyAttachment(pixelBuffer, DuoBroadcastVideo.orientationKey, nil) as? NSNumber
         let header = FrameHeader.video(
+            orientation: orientation?.uint32Value ?? 0,
             pixelFormatFourCC: UInt32(fourCC),
             width: width,
             height: height,

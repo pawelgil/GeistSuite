@@ -86,7 +86,7 @@ BOOL isSourceActive(GeistCamSource *src) {
         for (AVCaptureInput *input in sess.inputs) {
             if (![input isKindOfClass:[AVCaptureDeviceInput class]]) continue;
             NSString *uid = ((AVCaptureDeviceInput *)input).device.uniqueID;
-            if ([uid isEqualToString:src->uniqueID] && isSessionDelivering(sess)) return YES;
+            if (findSourceByUniqueID(uid) == src && isSessionDelivering(sess)) return YES;
         }
     }
     return NO;

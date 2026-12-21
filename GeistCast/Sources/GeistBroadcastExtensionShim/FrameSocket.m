@@ -3,9 +3,11 @@
 #import "ShimLog.h"
 #import "SocketIO.h"
 #import "Wire.h"
+#import "VideoSample.h"
 
 #import <Foundation/Foundation.h>
 #import <CoreMedia/CoreMedia.h>
+#import <ReplayKit/ReplayKit.h>
 #import <CoreVideo/CoreVideo.h>
 #import <AudioToolbox/AudioToolbox.h>
 #import <sys/socket.h>
@@ -106,7 +108,7 @@ static CVPixelBufferRef BuildBGRAPixelBuffer(const void *srcBytes, size_t srcLen
     return pb;
 }
 
-static CVPixelBufferRef BuildNV12PixelBuffer(const void *srcBytes, size_t srcLen,
+static CVPixelBufferRef BuildNV12PixelBuffer(const void *srcBytes, size_t srcLen, OSType format,
                                              size_t width, size_t height,
                                              size_t bytesPerRowPlane0,
                                              size_t bytesPerRowPlane1) {
@@ -120,8 +122,7 @@ static CVPixelBufferRef BuildNV12PixelBuffer(const void *srcBytes, size_t srcLen
     CVPixelBufferRef pb = NULL;
     CVReturn err = CVPixelBufferCreate(
         kCFAllocatorDefault, width, height,
-        kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
-        (__bridge CFDictionaryRef)PixelBufferAttrs(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange),
+        format, (__bridge CFDictionaryRef)PixelBufferAttrs(format),
         &pb);
     if (err != kCVReturnSuccess || !pb) {
         GC_ERR("CVPixelBufferCreate(NV12) failed: %d", err);
@@ -154,8 +155,9 @@ static CMSampleBufferRef BuildVideoSampleBuffer(const geistcast_frame_header_t *
             pb = BuildBGRAPixelBuffer(payload, hdr->payloadSize,
                                        hdr->width, hdr->height, hdr->bytesPerRowPlane0);
             break;
+        case GEISTCAST_PIXFMT_NV12_FULL:
         case GEISTCAST_PIXFMT_NV12_VIDEO:
-            pb = BuildNV12PixelBuffer(payload, hdr->payloadSize,
+            pb = BuildNV12PixelBuffer(payload, hdr->payloadSize, hdr->pixelFormatFourCC,
                                        hdr->width, hdr->height,
                                        hdr->bytesPerRowPlane0, hdr->bytesPerRowPlane1);
             break;
@@ -166,27 +168,10 @@ static CMSampleBufferRef BuildVideoSampleBuffer(const geistcast_frame_header_t *
     if (!pb) return NULL;
 
     CMTime hostTime = CMClockGetTime(CMClockGetHostTimeClock());
-    CMSampleTimingInfo timing = {0};
-    timing.presentationTimeStamp = hostTime;
-    timing.duration = CMTimeMake(1, 30);
-    timing.decodeTimeStamp = kCMTimeInvalid;
-
-    CMVideoFormatDescriptionRef fmtDesc = NULL;
-    OSStatus s = CMVideoFormatDescriptionCreateForImageBuffer(kCFAllocatorDefault, pb, &fmtDesc);
-    if (s != noErr || !fmtDesc) { CVPixelBufferRelease(pb); return NULL; }
-
-    CMSampleBufferRef out = NULL;
-    s = CMSampleBufferCreateForImageBuffer(kCFAllocatorDefault, pb, true, NULL, NULL,
-                                           fmtDesc, &timing, &out);
-    CFRelease(fmtDesc);
+    CMSampleBufferRef out = GC_CreateVideoSample(pb, hostTime, hdr->videoOrientation,
+                                                 (__bridge CFStringRef)RPVideoSampleOrientationKey);
     CVPixelBufferRelease(pb);
-    if (s != noErr) { GC_ERR("CMSampleBufferCreateForImageBuffer failed: %d", (int)s); return NULL; }
-
-    CFArrayRef attachments = CMSampleBufferGetSampleAttachmentsArray(out, true);
-    if (attachments && CFArrayGetCount(attachments) > 0) {
-        CFMutableDictionaryRef d = (CFMutableDictionaryRef)CFArrayGetValueAtIndex(attachments, 0);
-        CFDictionarySetValue(d, kCMSampleAttachmentKey_DisplayImmediately, kCFBooleanTrue);
-    }
+    if (!out) GC_ERR("failed to create video sample");
     return out;
 }
 

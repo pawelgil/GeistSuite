@@ -6,6 +6,45 @@ import Foundation
 import Testing
 
 struct BroadcastFrameTransportTests {
+    @Test func endBroadcast_QueuedMedia_OnlyDeliversNextBroadcast() async throws {
+        let sut = createSUT()
+        defer { sut.stop() }
+        try sut.start(onFatalFailure: {})
+        try sut.sink.sendVideo(makeVideo(fill: 17))
+        try enqueueAudio(0 ... 255, into: sut)
+
+        sut.endBroadcast()
+        let next = try makeVideo(fill: 34, width: 8)
+        sut.sink.sendVideo(next)
+        try sut.sink.sendMicAudio(makeAudio(sample: 99))
+        let client = try connect(to: sut.path)
+        defer { close(client) }
+
+        let samples = try await readAudioSamples(count: 1, from: client)
+        #expect(samples == [99])
+        let video = try await readFrame(from: client)
+        expectVideo(video, matching: next, fill: 34)
+    }
+
+    @Test func endBroadcast_ConnectedExtension_ReleasesClientAndKeepsListener() async throws {
+        let sut = createSUT()
+        defer { sut.stop() }
+        try sut.start(onFatalFailure: {})
+        let original = try connect(to: sut.path)
+        defer { close(original) }
+        try sut.sink.sendVideo(makeVideo(fill: 17))
+        _ = try await readFrame(from: original)
+
+        sut.endBroadcast()
+        await #expect(throws: SocketReadError.closed) { try await readBytes(from: original, count: 1) }
+        let next = try makeVideo(fill: 34)
+        sut.sink.sendVideo(next)
+        let replacement = try connect(to: sut.path)
+        defer { close(replacement) }
+        let frame = try await readFrame(from: replacement)
+        expectVideo(frame, matching: next, fill: 34)
+    }
+
     @Test func `sink video queue full drops newest frame`() async throws {
         let sut = createSUT()
         defer { sut.stop() }

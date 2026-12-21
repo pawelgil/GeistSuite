@@ -3,6 +3,24 @@ import Foundation
 import Testing
 
 struct BroadcastAttemptStateTests {
+    @Test func requestFinish_DisplayChangeAndUserStop_FinishesOnlyCurrentAttemptOnce() {
+        var state = BroadcastAttemptState()
+        let first = state.begin()
+        let initial = state.requestFinish(for: first.id)
+        let duplicate = state.requestFinish(for: first.id)
+        #expect(state.finishRequested)
+        #expect(initial)
+        #expect(!duplicate)
+        #expect(state.end(reason: .finished, processID: 1)?.reason == .finished)
+
+        let second = state.begin()
+        #expect(!state.finishRequested)
+        let stale = state.requestFinish(for: first.id)
+        let fresh = state.requestFinish(for: second.id)
+        #expect(!stale)
+        #expect(fresh)
+    }
+
     @Test func Attempt_EndThenDiscard_SequenceKeepsIncreasing() throws {
         var state = BroadcastAttemptState()
         let first = state.begin()

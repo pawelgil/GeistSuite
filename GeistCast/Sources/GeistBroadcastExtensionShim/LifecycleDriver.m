@@ -14,7 +14,7 @@
 #include <stdatomic.h>
 #include <unistd.h>
 
-static id gBroadcastHandler = nil;
+static atomic_bool gTerminating = false;
 static IMP gOriginalFinishBroadcastIMP = NULL;
 static volatile atomic_bool gFinishSwizzleInstalled = ATOMIC_VAR_INIT(false);
 
@@ -38,31 +38,32 @@ static NSString *ControlAckLine(NSString *requestID) {
     return [line stringByAppendingString:@"\n"];
 }
 
-void GC_StopBroadcast(void) {
-    if (!gBroadcastHandler) return;
-    id handler = gBroadcastHandler;
-    GC_LOG("stopping broadcast");
-    // Hard ceiling on teardown — real iOS SIGKILLs the extension if it
-    // doesn't terminate cleanly within ~5s after broadcastFinished. 8s
-    // gives the normal broadcastFinished + 5s grace path room to finish
-    // and exit at ~5–6s; only fires when something deadlocked.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 8 * NSEC_PER_SEC),
-                   dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        GC_ERR("teardown watchdog fired; forcing exit");
-        _exit(1);
+static void GC_ArmTeardownWatchdog(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 8 * NSEC_PER_SEC),
+                       dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            GC_ERR("teardown watchdog fired; forcing exit");
+            _exit(1);
+        });
     });
+}
+
+static void GC_StopBroadcast(id handler, NSDictionary *beginEnvelope) {
+    GC_ArmTeardownWatchdog();
+    GC_LOG("stopping broadcast");
     GC_StopFeedThread();
-    gBroadcastHandler = nil;
     SEL finSel = sel_registerName("broadcastFinished");
     if ([handler respondsToSelector:finSel]) {
         IMP imp = [handler methodForSelector:finSel];
         typedef void (*Fn)(id, SEL);
         ((Fn)imp)(handler, finSel);
     }
-    // Real ReplayKit gives the extension ~5s of grace after
-    // broadcastFinished returns before suspending it. Mirror that here so
-    // async AVAssetWriter flushes have time to complete before the
-    // lifecycle driver tears down the process.
+    if (!atomic_load(&gTerminating)) {
+        GC_WriteControlLine(GC_BroadcastEventLine(beginEnvelope, @"ended"));
+        GC_LOG("emitted ended ack");
+    }
+    // Async writers still need time to flush once the host can start another broadcast.
     usleep(5 * 1000 * 1000);
     GC_DropFrameClient();
     GC_LOG("broadcast finished");
@@ -81,8 +82,9 @@ static void GC_InstallSIGTERMHandler(void) {
     );
     dispatch_source_set_event_handler(gSIGTERMSource, ^{
         GC_LOG("SIGTERM received");
-        GC_StopBroadcast();
-        _exit(0);
+        atomic_store(&gTerminating, true);
+        GC_ArmTeardownWatchdog();
+        GC_InterruptControlRead();
     });
     dispatch_resume(gSIGTERMSource);
 }
@@ -103,11 +105,10 @@ static void GC_FinishBroadcastSwizzled(id self_, SEL _cmd, NSError *error) {
     (void)_cmd;
     GC_LOG("intercepted finishBroadcastWithError: domain=%{public}@ code=%ld",
            error.domain, (long)error.code);
+    if (atomic_exchange(&gTerminating, true)) return;
+    GC_ArmTeardownWatchdog();
     GC_WriteControlLine(GC_ExtensionTerminatedLine(error));
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        GC_StopBroadcast();
-        _exit(0);
-    });
+    GC_InterruptControlRead();
 }
 
 void GC_InstallFinishBroadcastSwizzle(void) {
@@ -206,13 +207,13 @@ void GC_StartLifecycleDriver(void) {
             typedef void (*Fn)(id, SEL, id);
             ((Fn)imp)(handler, startSel, nil);
         }
-        gBroadcastHandler = handler;
+        if (atomic_load(&gTerminating)) _exit(0);
         GC_StartFeedThread(handler);
 
         GC_WriteControlLine(GC_BroadcastEventLine(beginEnvelope, @"started"));
         GC_LOG("emitted started ack");
 
-        while (true) {
+        while (!atomic_load(&gTerminating)) {
             NSDictionary *msg = GC_ReadControlMessage(carryOver);
             if (!msg) {
                 GC_LOG("control closed — treating as finish");
@@ -266,9 +267,7 @@ void GC_StartLifecycleDriver(void) {
             GC_LOG("ignoring unexpected %{public}@ message after start", type);
         }
 
-        GC_StopBroadcast();
-        GC_WriteControlLine(GC_BroadcastEventLine(beginEnvelope, @"ended"));
-        GC_LOG("emitted ended ack; exiting");
+        GC_StopBroadcast(handler, beginEnvelope);
         _exit(0);
     });
 }

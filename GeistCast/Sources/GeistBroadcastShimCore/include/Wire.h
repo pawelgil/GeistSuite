@@ -11,7 +11,7 @@ typedef struct {
     uint32_t height;
     uint32_t bytesPerRowPlane0;
     uint32_t bytesPerRowPlane1;
-    uint32_t audioSampleRate;
+    union { uint32_t audioSampleRate; uint32_t videoOrientation; };
     uint32_t audioChannelCount;
     uint32_t audioSampleFormat;
     uint32_t audioInterleaved;
@@ -24,6 +24,7 @@ typedef struct {
 #define GEISTCAST_STREAM_AUDIO_APP 0x41u
 
 #define GEISTCAST_PIXFMT_BGRA32     0x42475241u
+#define GEISTCAST_PIXFMT_NV12_FULL  0x34323066u
 #define GEISTCAST_PIXFMT_NV12_VIDEO 0x34323076u
 
 #define GEISTCAST_AUDIO_PCM_INT16   0x01u

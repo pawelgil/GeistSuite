@@ -16,6 +16,7 @@ BOOL GC_OpenControlConnection(void);
 
 // Best-effort: silently drops when the connection isn't open.
 void GC_WriteControlLine(NSString *jsonLine);
+void GC_InterruptControlRead(void);
 
 // `carryOver` holds bytes left over from a previous read. Returns nil on
 // socket close or parse failure.

@@ -162,6 +162,14 @@ final class BroadcastFrameTransport: Sendable {
         listener.activate()
     }
 
+    func endBroadcast() {
+        state.withLock { state in
+            disconnectClients(&state)
+            videoQueue.discardPending()
+            micQueue.discardPending()
+        }
+    }
+
     func stop() {
         let listener = state.withLock { state -> UnixSocketListener? in
             guard state.phase != .stopped else { return nil }
@@ -170,15 +178,19 @@ final class BroadcastFrameTransport: Sendable {
             state.listener = nil
             videoQueue.close()
             micQueue.close()
-            if let pending = state.pendingFD {
-                shutdown(pending, SHUT_RDWR)
-                close(pending)
-                state.pendingFD = nil
-            }
-            if let active = state.active { deactivate(active) }
+            disconnectClients(&state)
             return listener
         }
         listener?.stop()
+    }
+
+    private func disconnectClients(_ state: inout State) {
+        if let pending = state.pendingFD {
+            shutdown(pending, SHUT_RDWR)
+            close(pending)
+            state.pendingFD = nil
+        }
+        if let active = state.active { deactivate(active) }
     }
 
     private func accept(_ fd: Int32) {

@@ -94,7 +94,8 @@ let package = Package(
             name: "GeistBroadcastShimCore",
             dependencies: ["SharedShimCore"],
             path: "GeistCast/Sources/GeistBroadcastShimCore",
-            publicHeadersPath: "include"
+            publicHeadersPath: "include",
+            linkerSettings: [.linkedFramework("CoreMedia")]
         ),
 
         .target(
@@ -125,7 +126,7 @@ let package = Package(
 
         .testTarget(
             name: "GeistBroadcastTests",
-            dependencies: ["GeistBroadcast", "GeistBroadcastShimCore"],
+            dependencies: ["GeistBroadcast", "GeistBroadcastShimCore", "SimulatorScreenCapture"],
             path: "GeistCast/Tests/GeistBroadcastTests"
         ),
 

@@ -21,6 +21,8 @@ targets:
     platform: iOS
     sources:
       - path: PickerAccessibilityTests.swift
+      - path: ../../Sources/GeistBroadcastAppShim/FakeIsCaptured.m
+      - path: ../../Sources/GeistBroadcastShimCore/ShimLog.m
       - path: ../../Sources/GeistBroadcastAppShim/PickerUI/PickerControls.m
       - path: ../../Sources/GeistBroadcastAppShim/PickerUI/GCDismissBackdropView.m
     settings:
@@ -28,6 +30,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.geistcast.picker-accessibility-tests
         SUPPORTS_MACCATALYST: YES
         GENERATE_INFOPLIST_FILE: true
+        HEADER_SEARCH_PATHS: "$(SRCROOT)/../../Sources/GeistBroadcastShimCore/include"
         SWIFT_OBJC_BRIDGING_HEADER: PickerAccessibility-Bridging-Header.h
         SWIFT_VERSION: "6.0"
         TEST_HOST: $(BUILT_PRODUCTS_DIR)/PickerTestHost.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/PickerTestHost

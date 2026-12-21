@@ -19,6 +19,29 @@ struct PickerAccessibilityTests {
 
     // MARK: Functions
 
+    @Test func setCaptured_RepeatedState_NotifiesScreenObserversOncePerChange() async {
+        let spy = ActionSpy()
+        let center = NotificationCenter.default
+        center.addObserver(spy, selector: #selector(ActionSpy.activate), name: UIScreen.capturedDidChangeNotification, object: UIScreen.main)
+        defer { center.removeObserver(spy) }
+
+        GC_SetFakeCaptured(true)
+        GC_SetFakeCaptured(true)
+        await drainNotifications()
+        #expect(spy.count == 1)
+
+        GC_SetFakeCaptured(false)
+        GC_SetFakeCaptured(false)
+        await drainNotifications()
+        #expect(spy.count == 2)
+    }
+
+    private func drainNotifications() async {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+    }
+
     @Test func footer_titleChange_exposesSingleButtonWithCurrentLabel() {
         let button = GCFooterButton(frame: .zero)
         button.setTitle("Start Recording")
