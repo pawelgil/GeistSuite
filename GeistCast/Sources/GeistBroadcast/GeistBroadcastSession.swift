@@ -347,8 +347,8 @@ public actor GeistBroadcastSession {
         launchTask?.cancel()
         launchTask = nil
         launchGeneration = nil
-        mediaSources.setMicEnabled(false)
-        mediaSources.stopVideo()
+        mediaSources.stopAll()
+        frameTransport.endBroadcast()
         return end
     }
 
@@ -744,8 +744,8 @@ public actor GeistBroadcastSession {
         if let hostConnection, connection != hostConnection {
             send(.broadcastEnded(broadcast), to: hostConnection)
         }
-        mediaSources.setMicEnabled(false)
-        mediaSources.stopVideo()
+        mediaSources.stopAll()
+        frameTransport.endBroadcast()
     }
 
     private func recordFailure(_ error: ExtensionTerminationError, from connection: Connection) {
