@@ -89,7 +89,6 @@ void GC_HandshakeHost(NSMutableData *carryOver) {
     GC_SetFakeCaptured(YES);
     GC_LOG("state reply recording=YES startedAt=%{public}@ micEnabled=%d macOSMicAuthorized=%d",
            iso, [msg[@"micEnabled"] boolValue], micAuth);
-    GC_PostScreenCapturedChange();
 }
 
 static void readMessages(NSMutableData *carryOver) {
@@ -107,13 +106,11 @@ static void readMessages(NSMutableData *carryOver) {
                 GC_SetRecordingStartDate([fmt dateFromString:iso] ?: [NSDate date]);
                 GC_SetFakeCaptured(YES);
                 GC_LOG("host reader: broadcast started");
-                GC_PostScreenCapturedChange();
             } else if ([type isEqual:@"ended"]) {
-                GC_SetFakeCaptured(NO);
                 GC_SetRecordingStartDate(nil);
                 GC_SetMicEnabled(GC_MicEnabledByDefault());
+                GC_SetFakeCaptured(NO);
                 GC_LOG("host reader: broadcast ended");
-                GC_PostScreenCapturedChange();
             } else if ([type isEqual:@"state"]) {
                 // Runtime state push (e.g. macOS TCC mic auth changed).
                 // The handshake handler covers the cold-start path; this

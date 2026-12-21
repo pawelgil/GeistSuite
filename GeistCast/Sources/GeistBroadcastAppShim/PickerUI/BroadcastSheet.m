@@ -556,7 +556,7 @@ static UIWindow *gBroadcastSheetWindow = nil;
 - (void)installCaptureChangeObserver {
     __weak __typeof(self) weakSelf = self;
     _captureChangeObserver = [[NSNotificationCenter defaultCenter]
-        addObserverForName:@"UIScreenCapturedDidChangeNotification"
+        addObserverForName:GCRecordingStateDidChange
                     object:nil
                      queue:[NSOperationQueue mainQueue]
                 usingBlock:^(NSNotification *note) {

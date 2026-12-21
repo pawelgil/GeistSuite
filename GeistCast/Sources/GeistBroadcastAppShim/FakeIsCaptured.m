@@ -138,19 +138,7 @@ static id swizzledCurrentTraitCollection(Class cls, SEL _cmd) {
     return ((MergeFn)objc_msgSend)(cls, mergeSel, @[orig, activeOnly]);
 }
 
-void GC_PostScreenCapturedChange(void) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        Class scrCls = NSClassFromString(@"UIScreen");
-        id mainScreen = nil;
-        if (scrCls) {
-            mainScreen = ((id (*)(Class, SEL))objc_msgSend)(scrCls,
-                                                             sel_registerName("mainScreen"));
-        }
-        [[NSNotificationCenter defaultCenter]
-            postNotificationName:@"UIScreenCapturedDidChangeNotification"
-                          object:mainScreen];
-    });
-}
+NSNotificationName const GCRecordingStateDidChange = @"GCRecordingStateDidChange";
 
 // Sets sceneCaptureState as a UITraitOverride on every connected scene
 // and window. View-derived trait collections inherit from the scene, so
@@ -203,10 +191,18 @@ static void GC_ApplySceneCaptureStateOverride(BOOL active) {
 
 void GC_SetFakeCaptured(BOOL on) {
     BOOL was = atomic_exchange(&gFakeCaptured, on);
-    if (was == on) return;
-    GC_LOG("fake UIScreen.isCaptured = %d", (int)on);
-    GC_PostScreenCapturedChange();
-    GC_ApplySceneCaptureStateOverride(on);
+    if (was != on) {
+        GC_LOG("fake UIScreen.isCaptured = %d", (int)on);
+        GC_ApplySceneCaptureStateOverride(on);
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+        // A failed start must reconcile the sheet even though screen capture never changed.
+        [center postNotificationName:GCRecordingStateDidChange object:nil];
+        if (was != on) {
+            [center postNotificationName:UIScreenCapturedDidChangeNotification object:UIScreen.mainScreen];
+        }
+    });
 }
 
 void GC_InstallIsCapturedSwizzle(void) {
