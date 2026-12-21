@@ -234,6 +234,7 @@ import Testing
 
         try sendMessage(.broadcastStarted(broadcast), to: old)
         try sendMessage(.broadcastEnded(broadcast), to: old)
+        try sendMessage(.extensionTerminated(errorDomain: "stale", errorCode: 1, errorMessage: "late failure"), to: old)
         await #expect(throws: SocketReadError.timeout) {
             _ = try await readWireMessage(from: host, timeoutSeconds: 0.3)
         }
