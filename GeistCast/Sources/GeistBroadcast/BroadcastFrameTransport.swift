@@ -47,7 +47,21 @@ final class BroadcastFrameTransport: Sendable {
         }
     }
 
+    private struct MediaQueues: Sendable {
+        let video = BoundedFrameQueue<Data>(capacity: 1)
+        let mic = BoundedFrameQueue<Data>(
+            maximumWeight: maximumAudioBurst * MicQueueWeight.maximumCost,
+            maximumCount: 256
+        )
+
+        func close() {
+            video.close()
+            mic.close()
+        }
+    }
+
     private struct State {
+        var media = MediaQueues()
         var phase = Phase.idle
         var listener: UnixSocketListener?
         var active: Connection?
@@ -80,25 +94,20 @@ final class BroadcastFrameTransport: Sendable {
     // MARK: Properties
 
     let path: String
-    let sink: any BroadcastSink
 
     private let state = Mutex(State())
-    private let videoQueue: BoundedFrameQueue<Data>
-    private let micQueue: BoundedFrameQueue<Data>
     private let serveQueue = DispatchQueue(label: "com.geist.broadcast.frame-serve")
+
+    // MARK: Computed Properties
+
+    var sink: any BroadcastSink {
+        state.withLock { SessionBroadcastSink(videoQueue: $0.media.video, micQueue: $0.media.mic) }
+    }
 
     // MARK: Lifecycle
 
     init(path: String) {
         self.path = path
-        let videoQueue = BoundedFrameQueue<Data>(capacity: 1)
-        let micQueue = BoundedFrameQueue<Data>(
-            maximumWeight: Self.maximumAudioBurst * MicQueueWeight.maximumCost,
-            maximumCount: 256
-        )
-        self.videoQueue = videoQueue
-        self.micQueue = micQueue
-        sink = SessionBroadcastSink(videoQueue: videoQueue, micQueue: micQueue)
     }
 
     deinit {
@@ -107,13 +116,11 @@ final class BroadcastFrameTransport: Sendable {
 
     // MARK: Static Functions
 
-    private static func serve(
-        _ connection: Connection, videoQueue: BoundedFrameQueue<Data>, micQueue: BoundedFrameQueue<Data>
-    ) {
+    private static func serve(_ connection: Connection, media: MediaQueues) {
         let scheduler = FrameQueueScheduler<Data>(maximumAudioBurst: maximumAudioBurst)
         while true {
             guard let iteration = connection.token.performIfActive({
-                scheduler.runIteration(audioQueue: micQueue, videoQueue: videoQueue) { payload in
+                scheduler.runIteration(audioQueue: media.mic, videoQueue: media.video) { payload in
                     writeAll(fd: connection.fd, data: payload)
                 }
             }) else { return }
@@ -164,9 +171,11 @@ final class BroadcastFrameTransport: Sendable {
 
     func endBroadcast() {
         state.withLock { state in
+            guard state.phase != .stopped else { return }
             disconnectClients(&state)
-            videoQueue.discardPending()
-            micQueue.discardPending()
+            // Producers may retain their callback after stop. Only new sources get the new queues.
+            state.media.close()
+            state.media = MediaQueues()
         }
     }
 
@@ -176,8 +185,7 @@ final class BroadcastFrameTransport: Sendable {
             state.phase = .stopped
             let listener = state.listener
             state.listener = nil
-            videoQueue.close()
-            micQueue.close()
+            state.media.close()
             disconnectClients(&state)
             return listener
         }
@@ -222,10 +230,9 @@ final class BroadcastFrameTransport: Sendable {
     private func startWorker(fd: Int32, state: inout State) {
         let connection = Connection(fd: fd)
         state.active = connection
-        let videoQueue = videoQueue
-        let micQueue = micQueue
+        let media = state.media
         serveQueue.async { [weak self] in
-            Self.serve(connection, videoQueue: videoQueue, micQueue: micQueue)
+            Self.serve(connection, media: media)
             if let self { workerEnded(connection) }
             else { connection.close() }
         }

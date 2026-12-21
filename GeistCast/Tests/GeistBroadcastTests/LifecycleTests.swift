@@ -305,6 +305,7 @@ import Testing
         #expect(termination.error.domain == "TestDomain")
         #expect(termination.error.code == 42)
         #expect(termination.error.message == "boom")
+        #expect(await !sut.hasInFlightBroadcast)
         #expect(await sut.activeBroadcasts.isEmpty)
         #expect(await sut.lastBroadcastEndedNormally == false)
         #expect(await sut.micDeliveryMode == .normal)

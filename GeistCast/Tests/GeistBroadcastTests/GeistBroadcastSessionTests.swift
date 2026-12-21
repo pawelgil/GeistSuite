@@ -151,7 +151,10 @@ import Testing
         let sut = createSUT(delegate: spy)
         try await sut.start()
 
-        try await write(wireLine(type: "started"), toSocketOf: sut)
+        let peer = try connectClient(toSocketOf: sut)
+        defer { close(peer) }
+        try sendMessage(.helloExtension(extensionBundleID: broadcast.extensionBundleID), to: peer)
+        try sendMessage(.broadcastStarted(broadcast), to: peer)
         await spy.broadcastStarted.wait()
 
         #expect(spy.starts == [broadcast])
@@ -166,10 +169,13 @@ import Testing
         let spy = SpyDelegate()
         let sut = createSUT(delegate: spy)
         try await sut.start()
-        try await write(wireLine(type: "started"), toSocketOf: sut)
+        let peer = try connectClient(toSocketOf: sut)
+        defer { close(peer) }
+        try sendMessage(.helloExtension(extensionBundleID: broadcast.extensionBundleID), to: peer)
+        try sendMessage(.broadcastStarted(broadcast), to: peer)
         await spy.broadcastStarted.wait()
 
-        try await write(wireLine(type: "ended"), toSocketOf: sut)
+        try sendMessage(.broadcastEnded(broadcast), to: peer)
         await spy.broadcastEnded.wait()
 
         #expect(spy.ends == [broadcast])
@@ -205,6 +211,38 @@ import Testing
         try sendMessage(.helloExtension(extensionBundleID: "com.test.host.cast"), to: second)
         let restart = try await readWireMessage(from: second)
         if case .begin = restart {} else { Issue.record("Expected a fresh begin") }
+        await sut.stop()
+    }
+
+    @Test
+    func restart_LateExtensionMessages_KeepReplacementPending() async throws {
+        let sut = createSUT()
+        try await sut.start()
+        let host = try connectClient(toSocketOf: sut)
+        let old = try connectClient(toSocketOf: sut)
+        defer { close(host); close(old) }
+        try sendMessage(.helloHost, to: host)
+        _ = try await readWireMessage(from: host)
+        try sendMessage(.userPressedStart(micEnabled: false), to: host)
+        try sendMessage(.helloExtension(extensionBundleID: "com.test.host.cast"), to: old)
+        guard case let .begin(broadcast, _) = try await readWireMessage(from: old) else { throw TestError.socket }
+        await sut.stopBroadcast()
+        _ = try await readWireMessage(from: host)
+        try sendMessage(.userPressedStart(micEnabled: false), to: host)
+        try sendMessage(.helloHost, to: host)
+        _ = try await readWireMessage(from: host)
+
+        try sendMessage(.broadcastStarted(broadcast), to: old)
+        try sendMessage(.broadcastEnded(broadcast), to: old)
+        await #expect(throws: SocketReadError.timeout) {
+            _ = try await readWireMessage(from: host, timeoutSeconds: 0.3)
+        }
+
+        let fresh = try connectClient(toSocketOf: sut)
+        defer { close(fresh) }
+        try sendMessage(.helloExtension(extensionBundleID: "com.test.host.cast"), to: fresh)
+        guard case .begin = try await readWireMessage(from: fresh) else { throw TestError.socket }
+        #expect(await sut.snapshot().lifecycle == .starting)
         await sut.stop()
     }
 
@@ -358,6 +396,34 @@ import Testing
     }
 
     @Test
+    func start_SpawnFailsThenRetries_RestartsCaptureAndDiscardsOldVideo() async throws {
+        let spawner = CancelRearmSpawner()
+        let video = NumberedVideoProducer()
+        let sut = createSUT(spawner: spawner, video: video)
+        try await sut.start()
+        let host = try connectClient(toSocketOf: sut)
+        defer { close(host) }
+        try sendMessage(.helloHost, to: host)
+        _ = try await readWireMessage(from: host)
+        try sendMessage(.userPressedStart(micEnabled: false), to: host)
+        await spawner.firstSpawnEntered.wait()
+
+        spawner.failFirstSpawn()
+        let result = try await readWireMessage(from: host)
+        guard case .broadcastEnded = result else { throw TestError.unexpectedEvent }
+        #expect(await !sut.hasInFlightBroadcast)
+        try sendMessage(.userPressedStart(micEnabled: false), to: host)
+        await spawner.secondSpawnReturned.wait()
+
+        let frames = try connectClient(toSocketPath: "/tmp/geistcast-frames-\(sut.simulator)-\(sut.hostBundleID).sock")
+        defer { close(frames) }
+        let bytes = try await readBytes(from: frames, count: FrameHeader.byteCount)
+        let header = try #require(FrameHeader.decoded(from: bytes))
+        #expect(header.width == 2)
+        await sut.stop()
+    }
+
+    @Test
     func userPressedStop_whileSpawnerStillBlocked_forwardsFinishToExtension() async throws {
         let spawner = GatedSpawner()
         let delegate = SpyDelegate()
@@ -461,28 +527,46 @@ import Testing
         await sut.stop()
     }
 
-    @Test
-    func recordEnd_ExtensionStillFlushing_DoesNotReapProcess() async throws {
+    @Test(arguments: [SpawnTiming.beforeFinish, .afterFinish])
+    func recordEnd_ExtensionStillFlushing_RestartPreservesWriter(_ timing: SpawnTiming) async throws {
         let spawner = FakeReusedPIDSpawner()
-        spawner.releaseFirstSpawn.fire()
         let sut = createSUT(spawner: spawner)
         var events = await sut.lifecycleEvents().makeAsyncIterator()
         try await sut.start()
         let host = try connectClient(toSocketOf: sut)
-        defer { close(host) }
+        defer { close(host); spawner.releaseFirstSpawn.fire() }
         try sendMessage(.userPressedStart(micEnabled: false), to: host)
-        _ = try requireProcessStarted(await events.next())
+        await spawner.firstSpawnEntered.wait()
+        if timing == .beforeFinish {
+            spawner.releaseFirstSpawn.fire()
+            _ = try requireProcessStarted(await events.next())
+        }
         let peer = try connectClient(toSocketOf: sut)
         defer { close(peer) }
         try sendMessage(.helloExtension(extensionBundleID: "com.test.host.cast"), to: peer)
+        if timing == .afterFinish { _ = try requireProcessStarted(await events.next()) }
         guard case let .begin(broadcast, _) = try await readWireMessage(from: peer) else { throw TestError.socket }
         try sendMessage(.broadcastStarted(broadcast), to: peer)
         try sendMessage(.broadcastEnded(broadcast), to: peer)
 
         let end = try requireEnded(await events.next())
+        try sendMessage(.userPressedStart(micEnabled: false), to: host)
+        try sendMessage(.helloHost, to: host)
+        _ = try await readWireMessage(from: host)
+        spawner.releaseFirstSpawn.fire()
+        let next = try requireProcessStarted(await events.next())
+
         #expect(end.reason == .finished)
-        #expect(await observeReapGrace(of: spawner.original) == .deadline)
+        #expect(end.attemptID != next.attemptID)
+        #expect(await spawner.liveProcesses == [spawner.original, spawner.replacement])
+        #expect(spawner.isFlushing(spawner.original))
+        #expect(!spawner.isFlushing(spawner.replacement))
         await sut.stop()
+    }
+
+    enum SpawnTiming {
+        case beforeFinish
+        case afterFinish
     }
 
     @Test
@@ -740,6 +824,7 @@ import Testing
         delegate: SpyDelegate? = nil,
         stager: any AppexStaging = FakeStager(),
         spawner: any AppexSpawning = SpySpawner(),
+        video: any VideoFrameProducer = SilentVideoProducer(),
         extensionShimDylibPath: String? = nil,
         additionalExtensionDylibPaths: [String] = []
     ) -> GeistBroadcastSession {
@@ -748,7 +833,7 @@ import Testing
             hostBundleID: hostBundleID,
             extensionContext: extensionContext,
             simctlSetPath: nil,
-            videoCapture: .custom(SilentVideoProducer()),
+            videoCapture: .custom(video),
             micAudio: .disabled,
             delegate: delegate,
             stager: stager,
@@ -796,13 +881,6 @@ import Testing
         }
     }
 
-    private func wireLine(type: String) -> Data {
-        let body = """
-        {"type":"\(type)","simulatorUDID":"SIM","hostAppBundleID":"com.test.host","extensionBundleID":"com.test.host.cast","startedAt":"2026-01-01T00:00:00Z"}\n
-        """
-        return Data(body.utf8)
-    }
-
     private func connectClient(toSocketOf session: GeistBroadcastSession) throws -> Int32 {
         try connectClient(toSocketPath: session.socketPath)
     }
@@ -829,12 +907,6 @@ import Testing
         let err = errno
         close(fd)
         throw TestError.connect(errno: err)
-    }
-
-    private func write(_ line: Data, toSocketOf session: GeistBroadcastSession) async throws {
-        let fd = try connectClient(toSocketOf: session)
-        defer { close(fd) }
-        try sendBytes(Array(line), to: fd)
     }
 
     private func sendMessage(_ message: WireMessage, to fd: Int32) throws {
@@ -941,11 +1013,13 @@ private actor FakeReusedPIDSpawner: AppexSpawning {
     let releaseFirstSpawn = AsyncSignal()
     let original = SpawnedAppex(binaryPath: "/tmp/original", generation: UUID(), pid: getpid())
     let replacement = SpawnedAppex(binaryPath: "/tmp/replacement", generation: UUID(), pid: getpid())
+    private let flushing = Mutex<Set<SpawnedAppex>>([])
     private var spawnCount = 0
     private(set) var liveProcesses: [SpawnedAppex] = []
 
     func spawn(stagedAppex: StagedAppex, simulatorUDID: String,
                simctlSetPath: String?, environment: [String: String]) async throws -> SpawnedAppex {
+        await killStale(stagedBinary: stagedAppex.binaryPath)
         spawnCount += 1
         let process = spawnCount == 1 ? original : replacement
         if process == original {
@@ -956,7 +1030,17 @@ private actor FakeReusedPIDSpawner: AppexSpawning {
         return process
     }
 
-    func killStale(stagedBinary: String) async {}
+    nonisolated func allowGracefulExit(_ process: SpawnedAppex) {
+        _ = flushing.withLock { $0.insert(process) }
+    }
+
+    nonisolated func isFlushing(_ process: SpawnedAppex) -> Bool {
+        flushing.withLock { $0.contains(process) }
+    }
+
+    func killStale(stagedBinary: String) async {
+        for process in liveProcesses where !isFlushing(process) { await terminate(process) }
+    }
 
     func terminate(_ process: SpawnedAppex) async {
         liveProcesses.removeAll { $0 == process }
@@ -1232,5 +1316,21 @@ private final class SpySpawner: AppexSpawning {
 
 private final class SilentVideoProducer: VideoFrameProducer {
     func start(producing handler: @escaping @Sendable (CVPixelBuffer, CMTime) -> Void) throws {}
+    func stop() {}
+}
+
+private final class NumberedVideoProducer: VideoFrameProducer {
+    private let starts = Mutex(0)
+
+    func start(producing handler: @escaping @Sendable (CVPixelBuffer, CMTime) -> Void) throws {
+        let width = starts.withLock { count in
+            count += 1
+            return count
+        }
+        var image: CVPixelBuffer?
+        CVPixelBufferCreate(nil, width, 2, kCVPixelFormatType_32BGRA, nil, &image)
+        handler(try #require(image), .zero)
+    }
+
     func stop() {}
 }

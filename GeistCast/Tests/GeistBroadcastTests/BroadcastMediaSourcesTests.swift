@@ -121,7 +121,7 @@ struct BroadcastMediaSourcesTests {
     ) -> BroadcastMediaSources {
         BroadcastMediaSources(
             simulator: UUID().uuidString, simctlSetPath: nil,
-            videoCapture: video, micAudio: mic, sink: DummySink(),
+            videoCapture: video, micAudio: mic, makeSink: { DummySink() },
         )
     }
 }
