@@ -89,6 +89,9 @@ struct BuildShim: BuildToolPlugin {
             "-fobjc-arc",
             "-O0", "-g",
         ]
+        if name == "GeistBroadcastExtensionShim" {
+            args.append(contentsOf: ["-framework", "ReplayKit"])
+        }
         for dir in headerSearchDirs {
             args.append(contentsOf: ["-I", dir.path()])
             args.append(contentsOf: ["-I", dir.appending(path: "include").path()])

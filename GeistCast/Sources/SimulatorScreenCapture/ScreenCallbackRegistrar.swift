@@ -19,6 +19,7 @@ final class ScreenCallbackRegistrar: @unchecked Sendable {
     private let callbackUUID = UUID()
     private let invalidated = Mutex(false)
     private let monitor: DisplayMonitor?
+    private let orientation = Mutex<UInt32>(1)
     private let emitter: FrameEmitter
 
     init(device: SimDevice, queue: DispatchQueue, finish: @escaping @Sendable () -> Void) throws {
@@ -39,6 +40,7 @@ final class ScreenCallbackRegistrar: @unchecked Sendable {
         self.monitor = monitor
         let emitter = FrameEmitter(surface: surface)
         self.emitter = emitter
+        orientation.withLock { $0 = screen.screenProperties?.uiOrientation ?? 1 }
         screen.registerCallbacks(
             with: callbackUUID,
             callbackQueue: queue,
@@ -46,7 +48,9 @@ final class ScreenCallbackRegistrar: @unchecked Sendable {
             surfacesChangedCallback: { unmask, masked in
                 if let surface = unmask ?? masked { emitter.replaceSurface(surface) }
             },
-            propertiesChangedCallback: { _ in }
+            propertiesChangedCallback: { [weak self] properties in
+                self?.orientation.withLock { $0 = properties.uiOrientation }
+            }
         )
         // A surface swap can occur between lookup and callback registration.
         if let latest = SurfaceLocator.surface(of: screen) { emitter.replaceSurface(latest) }
@@ -55,7 +59,11 @@ final class ScreenCallbackRegistrar: @unchecked Sendable {
     func start(_ handler: @escaping SimulatorScreenCapture.FrameHandler) {
         emitter.start { [weak self] frame in
             guard let self, !invalidated.withLock({ $0 }) else { return }
-            if let monitor, monitor.screenID == nil { return }
+            var frame = frame
+            if let monitor {
+                guard monitor.screenID != nil else { return }
+                frame.duoInterfaceOrientation = orientation.withLock { $0 }
+            }
             handler(frame)
         }
     }

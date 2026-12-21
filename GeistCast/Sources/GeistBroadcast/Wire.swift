@@ -31,7 +31,11 @@ struct FrameHeader: Equatable, Sendable {
 
     static let byteCount = 13 * MemoryLayout<UInt32>.size
 
-    static func video(pixelFormatFourCC: UInt32,
+    // Video uses the audio sample-rate slot so the fixed-size header stays compatible.
+    var videoOrientation: UInt32 { streamType == StreamType.video.rawValue ? audioSampleRate : 0 }
+
+    static func video(orientation: UInt32 = 0,
+                      pixelFormatFourCC: UInt32,
                       width: UInt32,
                       height: UInt32,
                       bytesPerRowPlane0: UInt32,
@@ -44,7 +48,7 @@ struct FrameHeader: Equatable, Sendable {
             height: height,
             bytesPerRowPlane0: bytesPerRowPlane0,
             bytesPerRowPlane1: bytesPerRowPlane1,
-            audioSampleRate: 0,
+            audioSampleRate: orientation,
             audioChannelCount: 0,
             audioSampleFormat: 0,
             audioInterleaved: 0,
