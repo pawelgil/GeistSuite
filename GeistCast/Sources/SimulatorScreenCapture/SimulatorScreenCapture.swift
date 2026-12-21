@@ -11,8 +11,6 @@ public final class SimulatorScreenCapture: @unchecked Sendable {
     public typealias FrameHandler = @Sendable (ScreenFrame) -> Void
 
     private let device: SimDevice
-    private let emitter: FrameEmitter
-    private let registrarUUID = UUID()
     private let registrarQueue = DispatchQueue(label: "geistcast.simulator-capture.callbacks", qos: .userInteractive)
     private let registrar = Mutex<ScreenCallbackRegistrar?>(nil)
 
@@ -43,31 +41,24 @@ public final class SimulatorScreenCapture: @unchecked Sendable {
         guard let resolved = deviceSet.devicesByUDID?[udid] else {
             throw SimulatorScreenError.deviceNotFound(udid)
         }
-        guard let surface = SurfaceLocator.primarySurface(of: resolved) else {
-            throw SimulatorScreenError.noIOSurface
-        }
         self.device = resolved
-        self.emitter = FrameEmitter(surface: surface)
     }
 
     /// Replaces any prior handler.
     public func start(deliveringTo handler: @escaping FrameHandler) throws {
-        let emitter = self.emitter
-        let fresh = try ScreenCallbackRegistrar(
-            device: device,
-            queue: registrarQueue,
-            uuid: registrarUUID,
-            frameHandler: { emitter.notifyFrame() },
-            surfaceSwapHandler: { surface in emitter.replaceSurface(surface) }
-        )
-        registrar.withLock { $0 = fresh }
-        // Closes the race between grabbing the initial surface in init and
-        // registering the swap callback above: a swap during that gap would
-        // have updated the surface without us knowing.
-        if let surface = SurfaceLocator.primarySurface(of: device) {
-            emitter.replaceSurface(surface)
+        try start(deliveringTo: handler, onDisplayChange: {})
+    }
+
+    package func start(deliveringTo handler: @escaping FrameHandler,
+                       onDisplayChange: @escaping @Sendable () -> Void) throws {
+        let fresh = try ScreenCallbackRegistrar(device: device, queue: registrarQueue, finish: onDisplayChange)
+        let previous = registrar.withLock { current in
+            let old = current
+            current = fresh
+            return old
         }
-        emitter.start(receiver: handler)
+        previous?.invalidate()
+        fresh.start(handler)
     }
 
     /// Synchronous + idempotent.
@@ -78,7 +69,6 @@ public final class SimulatorScreenCapture: @unchecked Sendable {
             return r
         }
         previous?.invalidate()
-        emitter.stop()
     }
 
     deinit {

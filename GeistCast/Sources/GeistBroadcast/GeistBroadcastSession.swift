@@ -326,9 +326,10 @@ public actor GeistBroadcastSession {
 
     @discardableResult
     public func stopBroadcast() -> BroadcastEnd? {
+        let finishRequested = attemptState.finishRequested
         let end = endAttempt(reason: .stopped)
         if let extensionClient = extensionConnection {
-            send(.finish, to: extensionClient)
+            if !finishRequested { send(.finish, to: extensionClient) }
             extensionConnection = nil
             failWriterFaultRequests()
         }
@@ -616,7 +617,7 @@ public actor GeistBroadcastSession {
             cancelStart()
 
         case .userPressedStop:
-            requestFinish()
+            if let id = attemptState.id { requestFinish(for: id) }
 
         case let .userToggledMic(enabled):
             log.notice("[Session \(hostBundleID)] userToggledMic enabled=\(enabled)")
@@ -679,7 +680,10 @@ public actor GeistBroadcastSession {
         if let extensionClient = extensionConnection, let broadcast = pendingBroadcast {
             send(.begin(broadcast, micDeliveryMode: micDeliveryMode), to: extensionClient)
         }
-        mediaSources.startVideo()
+        guard let id = attemptState.id else { return }
+        mediaSources.startVideo { [weak self] in
+            Task { await self?.requestFinish(for: id) }
+        }
         if micEnabled {
             mediaSources.setMicEnabled(true)
         }
@@ -702,13 +706,15 @@ public actor GeistBroadcastSession {
         mediaSources.stopVideo()
     }
 
-    private func requestFinish() {
-        log.notice("[Session \(hostBundleID)] userPressedStop extensionClient=\(String(describing: extensionConnection?.id))")
-        if let extensionClient = extensionConnection {
-            send(.finish, to: extensionClient)
+    private func requestFinish(for id: UUID) {
+        guard attemptState.requestFinish(for: id) else { return }
+        guard let extensionClient = extensionConnection else {
+            stopBroadcast()
+            return
         }
-        mediaSources.setMicEnabled(false)
-        mediaSources.stopVideo()
+        log.notice("[Session \(hostBundleID)] requesting finish for \(id)")
+        send(.finish, to: extensionClient)
+        mediaSources.stopAll()
     }
 
     private func recordStart(_ broadcast: Broadcast, from connection: Connection) {
@@ -729,6 +735,11 @@ public actor GeistBroadcastSession {
         pausedBroadcasts.remove(broadcast)
         guard wasActive else { return }
         endAttempt(reason: .finished)
+        // The extension exits after its acknowledgement. Its later EOF must not cancel a new attempt.
+        if extensionConnection == connection, activeBroadcasts.isEmpty, pendingBroadcast == nil {
+            controlTransport?.shutdown(connection.id)
+            connectionEnded(connection)
+        }
         delegate?.session(self, broadcastEnded: broadcast)
         if let hostConnection, connection != hostConnection {
             send(.broadcastEnded(broadcast), to: hostConnection)

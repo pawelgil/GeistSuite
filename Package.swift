@@ -125,7 +125,7 @@ let package = Package(
 
         .testTarget(
             name: "GeistBroadcastTests",
-            dependencies: ["GeistBroadcast", "GeistBroadcastShimCore"],
+            dependencies: ["GeistBroadcast", "GeistBroadcastShimCore", "SimulatorScreenCapture"],
             path: "GeistCast/Tests/GeistBroadcastTests"
         ),
 

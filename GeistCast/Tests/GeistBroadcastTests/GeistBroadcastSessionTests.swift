@@ -179,6 +179,36 @@ import Testing
     }
 
     @Test
+    func recordEnd_BeforeExtensionDisconnects_AllowsImmediateRestart() async throws {
+        let delegate = SpyDelegate()
+        let sut = createSUT(delegate: delegate)
+        try await sut.start()
+        let host = try connectClient(toSocketOf: sut)
+        let first = try connectClient(toSocketOf: sut)
+        defer { close(host); close(first) }
+        try sendMessage(.helloHost, to: host)
+        _ = try await readWireMessage(from: host)
+        try sendMessage(.helloExtension(extensionBundleID: "com.test.host.cast"), to: first)
+        await delegate.extensionConnected.wait()
+        try sendMessage(.userPressedStart(micEnabled: false), to: host)
+        let begin = try await readWireMessage(from: first)
+        guard case let .begin(broadcast, _) = begin else { throw TestError.socket }
+        try sendMessage(.broadcastStarted(broadcast), to: first)
+        _ = try await readWireMessage(from: host)
+        try sendMessage(.broadcastEnded(broadcast), to: first)
+        _ = try await readWireMessage(from: host)
+
+        #expect(await !sut.hasInFlightBroadcast)
+        try sendMessage(.userPressedStart(micEnabled: false), to: host)
+        let second = try connectClient(toSocketOf: sut)
+        defer { close(second) }
+        try sendMessage(.helloExtension(extensionBundleID: "com.test.host.cast"), to: second)
+        let restart = try await readWireMessage(from: second)
+        if case .begin = restart {} else { Issue.record("Expected a fresh begin") }
+        await sut.stop()
+    }
+
+    @Test
     func helloHost_whenNoActiveBroadcast_repliesStateRecordingFalse() async throws {
         let sut = createSUT()
         try await sut.start()

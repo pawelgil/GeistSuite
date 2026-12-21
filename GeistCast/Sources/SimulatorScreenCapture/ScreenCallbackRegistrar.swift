@@ -5,6 +5,7 @@ import Synchronization
 
 enum SimulatorScreenError: Error {
     case screenCallbacksUnavailable
+    case displayUnavailable
     case noIOSurface
     case deviceNotFound(UUID)
     case frameworkUnavailable
@@ -12,43 +13,54 @@ enum SimulatorScreenError: Error {
     case deviceSetFailed(any Error)
 }
 
-/// @unchecked Sendable: `screen` and `callbackUUID` are immutable `let`s;
-/// `invalidated` is protected by `Mutex`, safe from any thread (incl. `deinit`).
+// The screen registration is immutable. Only one caller can invalidate it.
 final class ScreenCallbackRegistrar: @unchecked Sendable {
     private let screen: any SimScreen
-    private let callbackUUID: UUID
+    private let callbackUUID = UUID()
     private let invalidated = Mutex(false)
+    private let monitor: DisplayMonitor?
+    private let emitter: FrameEmitter
 
-    init(
-        device: SimDevice,
-        queue: DispatchQueue,
-        uuid: UUID,
-        frameHandler: @escaping @Sendable () -> Void,
-        surfaceSwapHandler: @escaping @Sendable (IOSurface) -> Void
-    ) throws {
-        guard let screen = SurfaceLocator.mainScreen(of: device) else {
+    init(device: SimDevice, queue: DispatchQueue, finish: @escaping @Sendable () -> Void) throws {
+        let screens = SurfaceLocator.screens(of: device)
+        let builtIn = Set(screens.keys.filter { screens[$0]?.screenProperties?.screenType == 0 })
+        let monitor = builtIn.count > 1
+            ? try DisplayMonitor(device: device, builtIn: builtIn, finish: finish)
+            : nil
+        let screenID = monitor.map { $0.screenID } ?? (builtIn.first ?? 1)
+        guard let screenID, let screen = screens[screenID] else {
             throw SimulatorScreenError.screenCallbacksUnavailable
         }
-
+        guard let surface = SurfaceLocator.surface(of: screen) else {
+            if monitor != nil { finish() }
+            throw SimulatorScreenError.noIOSurface
+        }
         self.screen = screen
-        callbackUUID = uuid
-
+        self.monitor = monitor
+        let emitter = FrameEmitter(surface: surface)
+        self.emitter = emitter
         screen.registerCallbacks(
             with: callbackUUID,
             callbackQueue: queue,
-            frameCallback: { frameHandler() },
+            frameCallback: { emitter.notifyFrame() },
             surfacesChangedCallback: { unmask, masked in
-                let surface = unmask ?? masked
-                guard let surface else { return }
-                surfaceSwapHandler(surface)
+                if let surface = unmask ?? masked { emitter.replaceSurface(surface) }
             },
             propertiesChangedCallback: { _ in }
         )
+        // A surface swap can occur between lookup and callback registration.
+        if let latest = SurfaceLocator.surface(of: screen) { emitter.replaceSurface(latest) }
     }
 
-    deinit {
-        invalidate()
+    func start(_ handler: @escaping SimulatorScreenCapture.FrameHandler) {
+        emitter.start { [weak self] frame in
+            guard let self, !invalidated.withLock({ $0 }) else { return }
+            if let monitor, monitor.screenID == nil { return }
+            handler(frame)
+        }
     }
+
+    deinit { invalidate() }
 
     func invalidate() {
         let shouldUnregister = invalidated.withLock { flag in
@@ -58,5 +70,6 @@ final class ScreenCallbackRegistrar: @unchecked Sendable {
         }
         guard shouldUnregister else { return }
         screen.unregisterScreenCallbacks(with: callbackUUID)
+        emitter.stop()
     }
 }

@@ -20,6 +20,7 @@ struct BroadcastAttemptState {
     private struct Current {
         let attempt: Attempt
         var announcedProcessID: Int32?
+        var finishRequested = false
     }
 
     // MARK: Properties
@@ -34,6 +35,8 @@ struct BroadcastAttemptState {
         current?.attempt.id
     }
 
+    var finishRequested: Bool { current?.finishRequested == true }
+
     // MARK: Functions
 
     mutating func begin(processTermination: ProcessTermination? = nil) -> Attempt {
@@ -42,6 +45,12 @@ struct BroadcastAttemptState {
         current = Current(attempt: attempt)
         sequence += 1
         return attempt
+    }
+
+    mutating func requestFinish(for id: UUID) -> Bool {
+        guard current?.attempt.id == id, current?.finishRequested == false else { return false }
+        current?.finishRequested = true
+        return true
     }
 
     mutating func end(

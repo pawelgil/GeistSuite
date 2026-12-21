@@ -19,7 +19,7 @@
 @property (readonly, nonnull) NSString *name;
 @property (readonly, nonnull) NSString *uniqueId;
 @property (readonly) int powerState;
-@property (readonly) uint32_t screenType;
+@property (readonly) uint64_t screenType;
 @property (readonly) uint32_t uiOrientation;
 @property (readonly) CGSize pixelSize;
 @property (readonly) double dotPitch;
