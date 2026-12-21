@@ -31,12 +31,13 @@ typedef struct GeistCamSource {
     CMFormatDescriptionRef latestFormatDescription;
 } GeistCamSource;
 
-#define GEISTCAM_MAX_SOURCES 3
+#define GEISTCAM_MAX_SOURCES 6
 
 BOOL installSourceEnumerationHook(void);
 int simSourceCount(void);
 GeistCamSource *simSourceAtIndex(int i);
 GeistCamSource *findSourceByObj(void *obj);
+GeistCamSource *findDeviceByUniqueID(NSString *uid);
 GeistCamSource *findSourceByUniqueID(NSString *uid);
 GeistCamSource *findSourceByKind(GeistCamSourceKind kind);
 

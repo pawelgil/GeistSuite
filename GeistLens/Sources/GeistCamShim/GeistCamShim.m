@@ -5,6 +5,7 @@
 
 #import <Foundation/Foundation.h>
 #import "AudioInput.h"
+#import "FrontCamera.h"
 #import "AssetWriterSwizzles.h"
 #import "Metadata.h"
 #import "Outputs.h"
@@ -18,6 +19,7 @@
 static void installAVFSwizzles(void) {
     installLifecycleObservers();
     installSessionSwizzles();
+    installFrontCameraHooks();
     installPreviewSwizzles();
     installMovieFileSwizzles();
     installDataOutputSwizzles();

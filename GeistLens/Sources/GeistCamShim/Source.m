@@ -1,4 +1,5 @@
 #import "Source.h"
+#import "CameraDevices.h"
 #import "Server.h"
 #import "SerializedSourceProvider.h"
 #import "SourceAttributes.h"
@@ -136,6 +137,12 @@ GeistCamSource *findSourceByObj(void *obj) {
 }
 
 GeistCamSource *findSourceByUniqueID(NSString *uid) {
+    // All Duo lenses share the single front feeder and its latest frame.
+    GeistCamSource *device = findDeviceByUniqueID(uid);
+    return device ? findSourceByKind(device->kind) : NULL;
+}
+
+GeistCamSource *findDeviceByUniqueID(NSString *uid) {
     if (!uid) return NULL;
     int count = atomic_load_explicit(&s_sourceCount, memory_order_acquire);
     for (int i = 0; i < count; i++) {
@@ -279,6 +286,7 @@ static void *mintFigCaptureSource(void) {
 static void registerGeistCamSource(GeistCamSourceKind kind,
                                NSString *uniqueID,
                                NSString *localizedName,
+                               GeistCameraDeviceType type,
                                int32_t position,
                                NSString *mediaType,
                                int32_t width,
@@ -294,7 +302,7 @@ static void registerGeistCamSource(GeistCamSourceKind kind,
         .uniqueID = uniqueID,
         .localizedName = localizedName,
         .devicePosition = position,
-        .deviceType = (kind == GeistCamSourceKind_Audio) ? 0 : 2,
+        .deviceType = type,
         .mediaType = mediaType,
         .width = width,
         .height = height,
@@ -337,20 +345,30 @@ static BOOL buildGeistCamSources(NSArray *appleSources) {
         return NO;
     }
 
-    struct { GeistCamSourceKind kind; NSString *uid; NSString *name; int32_t pos; NSString *media; }
+    BOOL duoAvailable = resolveCFStringConstant("AVCaptureDeviceTypeBuiltInInnerUltraWideCamera") &&
+                        resolveCFStringConstant("AVCaptureDeviceTypeBuiltInOuterUltraWideCamera");
+    NSString *model = NSProcessInfo.processInfo.environment[@"SIMULATOR_MODEL_IDENTIFIER"];
+    NSArray<NSNumber *> *front = geistcam_frontDevices(model, duoAvailable);
+    struct { GeistCamSourceKind kind; NSString *uid; NSString *name; GeistCameraDeviceType type; }
     descriptors[] = {
-        { GeistCamSourceKind_VideoBack,  @"sim-camera-back-wide-0001",  @"GeistCam (Back Wide)",  1, @"vide" },
-        { GeistCamSourceKind_VideoFront, @"sim-camera-front-wide-0001", @"GeistCam (Front Wide)", 2, @"vide" },
-        { GeistCamSourceKind_Audio,      @"com.apple.avfoundation.avcapturedevice.built-in_audio:0",
-                                    @"GeistCam Microphone",       0, @"soun" },
+        { GeistCamSourceKind_VideoBack, @"sim-camera-back-wide-0001", @"GeistCam (Back Wide)", GeistCameraDeviceWide },
+        { GeistCamSourceKind_VideoFront, @"sim-camera-front-wide-0001", @"GeistCam (Front Wide)", front.firstObject.intValue },
+        { GeistCamSourceKind_VideoFront, @"sim-camera-front-ultra-wide-0001", @"GeistCam (Front Ultra Wide)", GeistCameraDeviceVirtualUltraWide },
+        { GeistCamSourceKind_VideoFront, @"sim-camera-front-outer-0001", @"GeistCam (Outer Ultra Wide)", GeistCameraDeviceOuter },
+        { GeistCamSourceKind_VideoFront, @"sim-camera-front-inner-0001", @"GeistCam (Inner Ultra Wide)", GeistCameraDeviceInner },
+        { GeistCamSourceKind_Audio, @"com.apple.avfoundation.avcapturedevice.built-in_audio:0", @"GeistCam Microphone", GeistCameraDeviceAudio },
     };
     for (size_t i = 0; i < sizeof(descriptors) / sizeof(*descriptors); i++) {
-        if (!configured[i]) continue;
-        GeistCamSlotInfo info = slots[i];
+        GeistCamSourceKind kind = descriptors[i].kind;
+        if (!configured[kind]) continue;
+        if (kind == GeistCamSourceKind_VideoFront && ![front containsObject:@(descriptors[i].type)]) continue;
+        GeistCamSlotInfo info = slots[kind];
         float fps = (info.fps_den > 0) ? (float)info.fps_num / (float)info.fps_den : 0.0f;
-        registerGeistCamSource(descriptors[i].kind, descriptors[i].uid, descriptors[i].name,
-                          descriptors[i].pos, descriptors[i].media,
-                          (int32_t)info.width, (int32_t)info.height, fps);
+        int32_t position = kind == GeistCamSourceKind_VideoFront ? 2 : 1;
+        BOOL audio = kind == GeistCamSourceKind_Audio;
+        registerGeistCamSource(kind, descriptors[i].uid, descriptors[i].name, descriptors[i].type,
+                               audio ? 0 : position, audio ? @"soun" : @"vide",
+                               (int32_t)info.width, (int32_t)info.height, fps);
     }
     return atomic_load_explicit(&s_sourceCount, memory_order_acquire) > 0;
 }
