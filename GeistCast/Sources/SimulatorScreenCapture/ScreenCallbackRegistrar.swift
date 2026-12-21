@@ -22,18 +22,21 @@ final class ScreenCallbackRegistrar: @unchecked Sendable {
     private let orientation = Mutex<UInt32>(1)
     private let emitter: FrameEmitter
 
-    init(device: SimDevice, queue: DispatchQueue, finish: @escaping @Sendable () -> Void) throws {
+    init(
+        device: SimDevice, queue: DispatchQueue,
+        onInvalidation: @escaping @Sendable (DisplayInvalidation) -> Void
+    ) throws {
         let screens = SurfaceLocator.screens(of: device)
         let builtIn = Set(screens.keys.filter { screens[$0]?.screenProperties?.screenType == 0 })
         let monitor = builtIn.count > 1
-            ? try DisplayMonitor(device: device, builtIn: builtIn, finish: finish)
+            ? try DisplayMonitor(device: device, builtIn: builtIn, onInvalidation: onInvalidation)
             : nil
-        let screenID = monitor.map { $0.screenID } ?? (builtIn.first ?? 1)
+        let screenID: UInt32? = if let monitor { monitor.screenID } else { builtIn.first ?? 1 }
         guard let screenID, let screen = screens[screenID] else {
             throw SimulatorScreenError.screenCallbacksUnavailable
         }
         guard let surface = SurfaceLocator.surface(of: screen) else {
-            if monitor != nil { finish() }
+            monitor?.invalidate()
             throw SimulatorScreenError.noIOSurface
         }
         self.screen = screen
@@ -41,6 +44,13 @@ final class ScreenCallbackRegistrar: @unchecked Sendable {
         let emitter = FrameEmitter(surface: surface)
         self.emitter = emitter
         orientation.withLock { $0 = screen.screenProperties?.uiOrientation ?? 1 }
+        registerCallbacks(on: queue)
+    }
+
+    deinit { invalidate() }
+
+    private func registerCallbacks(on queue: DispatchQueue) {
+        let emitter = self.emitter
         screen.registerCallbacks(
             with: callbackUUID,
             callbackQueue: queue,
@@ -67,8 +77,6 @@ final class ScreenCallbackRegistrar: @unchecked Sendable {
             handler(frame)
         }
     }
-
-    deinit { invalidate() }
 
     func invalidate() {
         let shouldUnregister = invalidated.withLock { flag in

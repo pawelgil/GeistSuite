@@ -5,10 +5,10 @@ import SimulatorScreenCapture
 
 final class SimulatorScreenBroadcastSource: BroadcastSource {
     private let capture: SimulatorScreenCapture
-    private let onDisplayChange: @Sendable () -> Void
+    private let onInvalidation: @Sendable (DisplayInvalidation) -> Void
 
-    init(udid: UUID, simctlSetPath: String?, onDisplayChange: @escaping @Sendable () -> Void) throws {
-        self.onDisplayChange = onDisplayChange
+    init(udid: UUID, simctlSetPath: String?, onInvalidation: @escaping @Sendable (DisplayInvalidation) -> Void) throws {
+        self.onInvalidation = onInvalidation
         self.capture = try SimulatorScreenCapture(udid: udid, setPath: simctlSetPath)
     }
 
@@ -22,7 +22,7 @@ final class SimulatorScreenBroadcastSource: BroadcastSource {
             if let converted = video.convert(frame.pixelBuffer, interfaceOrientation: orientation) {
                 sink.sendVideo(converted)
             }
-        }, onDisplayChange: onDisplayChange)
+        }, onInvalidation: onInvalidation)
     }
 
     func stop() {

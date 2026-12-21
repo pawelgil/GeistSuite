@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import SimulatorScreenCapture
 
 final class BroadcastMediaSources {
     // MARK: Properties
@@ -53,8 +54,8 @@ final class BroadcastMediaSources {
 
     // MARK: Functions
 
-    func startVideo(onDisplayChange: @escaping @Sendable () -> Void = {}) {
-        guard videoSource == nil, let source = makeVideoSource(onDisplayChange: onDisplayChange) else { return }
+    func startVideo(onInvalidation: @escaping @Sendable (DisplayInvalidation) -> Void = { _ in }) {
+        guard videoSource == nil, let source = makeVideoSource(onInvalidation: onInvalidation) else { return }
         do {
             try source.start(into: makeSink())
             videoSource = source
@@ -82,7 +83,7 @@ final class BroadcastMediaSources {
         micAudio = config
     }
 
-    private func makeVideoSource(onDisplayChange: @escaping @Sendable () -> Void) -> (any BroadcastSource)? {
+    private func makeVideoSource(onInvalidation: @escaping @Sendable (DisplayInvalidation) -> Void) -> (any BroadcastSource)? {
         switch videoCapture {
         case .simulatorScreen:
             guard let udid = UUID(uuidString: simulator) else {
@@ -91,7 +92,7 @@ final class BroadcastMediaSources {
             }
             do {
                 return try SimulatorScreenBroadcastSource(
-                    udid: udid, simctlSetPath: simctlSetPath, onDisplayChange: onDisplayChange
+                    udid: udid, simctlSetPath: simctlSetPath, onInvalidation: onInvalidation
                 )
             } catch {
                 log.warn("Session: simulator-screen capture init failed: \(error)")

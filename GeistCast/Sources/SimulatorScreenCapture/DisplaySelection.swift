@@ -1,7 +1,7 @@
 struct DisplaySelection {
-    enum Event {
+    enum Event: Equatable {
         case selected
-        case finish
+        case invalidated(DisplayInvalidation)
         case unchanged
     }
 
@@ -13,7 +13,7 @@ struct DisplaySelection {
         guard !ended else { return .unchanged }
         guard let active else {
             ended = true
-            return .finish
+            return .invalidated(.unavailable)
         }
         guard active.count == 1, let id = active.first, builtIn.contains(id) else { return .unchanged }
         guard let screenID else {
@@ -22,6 +22,6 @@ struct DisplaySelection {
         }
         guard id != screenID else { return .unchanged }
         ended = true
-        return .finish
+        return .invalidated(.changed)
     }
 }

@@ -696,7 +696,10 @@ public actor GeistBroadcastSession {
             send(.begin(broadcast, micDeliveryMode: micDeliveryMode), to: extensionClient)
         }
         guard let id = attemptState.id else { return }
-        mediaSources.startVideo { [weak self] in
+        mediaSources.startVideo { [weak self] reason in
+            if reason == .unavailable {
+                log.warn("Session: lost access to the active display during broadcast \(id)")
+            }
             Task { await self?.requestFinish(for: id) }
         }
         if micEnabled {
