@@ -462,6 +462,30 @@ import Testing
     }
 
     @Test
+    func recordEnd_ExtensionStillFlushing_DoesNotReapProcess() async throws {
+        let spawner = FakeReusedPIDSpawner()
+        spawner.releaseFirstSpawn.fire()
+        let sut = createSUT(spawner: spawner)
+        var events = await sut.lifecycleEvents().makeAsyncIterator()
+        try await sut.start()
+        let host = try connectClient(toSocketOf: sut)
+        defer { close(host) }
+        try sendMessage(.userPressedStart(micEnabled: false), to: host)
+        _ = try requireProcessStarted(await events.next())
+        let peer = try connectClient(toSocketOf: sut)
+        defer { close(peer) }
+        try sendMessage(.helloExtension(extensionBundleID: "com.test.host.cast"), to: peer)
+        guard case let .begin(broadcast, _) = try await readWireMessage(from: peer) else { throw TestError.socket }
+        try sendMessage(.broadcastStarted(broadcast), to: peer)
+        try sendMessage(.broadcastEnded(broadcast), to: peer)
+
+        let end = try requireEnded(await events.next())
+        #expect(end.reason == .finished)
+        #expect(await observeReapGrace(of: spawner.original) == .deadline)
+        await sut.stop()
+    }
+
+    @Test
     func extensionDisconnect_WhenNewSpawnReturnsWhileOldConnectionRemains_TerminatesOnlyOldProcess() async throws {
         let delegate = SpyDelegate()
         let spawner = GatedTerminationSpawner()

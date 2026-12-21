@@ -88,6 +88,13 @@ void GC_WriteControlLine(NSString *jsonLine) {
     pthread_mutex_unlock(&gControlLock);
 }
 
+void GC_InterruptControlRead(void) {
+    pthread_mutex_lock(&gControlLock);
+    int fd = atomic_load(&gControlFD);
+    if (fd >= 0) shutdown(fd, SHUT_RD);
+    pthread_mutex_unlock(&gControlLock);
+}
+
 void GC_CloseControlFDIfMatches(int fd) {
     if (fd < 0) return;
     pthread_mutex_lock(&gControlLock);

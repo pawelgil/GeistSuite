@@ -70,6 +70,7 @@ public actor GeistBroadcastSession {
     private var attemptState = BroadcastAttemptState()
     private var lifecycleContinuations: [UUID: AsyncStream<BroadcastLifecycleEvent>.Continuation] = [:]
     private var spawnedAppex: SpawnedAppex?
+    private var finishedDuringLaunch: [UUID: pid_t] = [:]
     private var reapTasks: [UUID: Task<Void, Never>] = [:]
     private var disconnectedExtensionPeerPID: pid_t?
     private var micAuthPollTask: Task<Void, Never>?
@@ -530,7 +531,7 @@ public actor GeistBroadcastSession {
         delegate?.session(self, stateChanged: newState)
     }
 
-    private func connectionEnded(_ connection: Connection) {
+    private func connectionEnded(_ connection: Connection, finished: Bool = false) {
         let process = controlPeers.removeValue(forKey: connection.id)?.process
         let peerPID = connection.peerPID
         if hostConnection == connection {
@@ -567,6 +568,14 @@ public actor GeistBroadcastSession {
             userConfirmedStart = false
             mediaSources.setMicEnabled(false)
             mediaSources.stopVideo()
+            if finished {
+                if let process {
+                    spawner.allowGracefulExit(process)
+                } else if let launchGeneration, let peerPID {
+                    finishedDuringLaunch[launchGeneration] = peerPID
+                }
+                return
+            }
             if let process {
                 scheduleDisconnectedExtensionReap(process)
             } else {
@@ -738,7 +747,7 @@ public actor GeistBroadcastSession {
         // The extension exits after its acknowledgement. Its later EOF must not cancel a new attempt.
         if extensionConnection == connection, activeBroadcasts.isEmpty, pendingBroadcast == nil {
             controlTransport?.shutdown(connection.id)
-            connectionEnded(connection)
+            connectionEnded(connection, finished: true)
         }
         delegate?.session(self, broadcastEnded: broadcast)
         if let hostConnection, connection != hostConnection {
@@ -827,6 +836,7 @@ public actor GeistBroadcastSession {
 
     private func launchExtension(attempt: BroadcastAttemptState.Attempt) async {
         let generation = attempt.id
+        defer { finishedDuringLaunch[generation] = nil }
         do {
             guard launchGeneration == generation,
                   !Task.isCancelled,
@@ -843,6 +853,11 @@ public actor GeistBroadcastSession {
                 environment: extensionLaunchEnv(),
             )
             attempt.forwardTermination(from: process.termination)
+            if finishedDuringLaunch[generation] == process.pid {
+                spawner.allowGracefulExit(process)
+                finishLaunch(generation: generation)
+                return
+            }
             guard launchGeneration == generation,
                   !Task.isCancelled,
                   state == .listening

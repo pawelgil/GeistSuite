@@ -11,6 +11,11 @@ protocol AppexSpawning: Sendable {
                environment: [String: String]) async throws -> SpawnedAppex
     func killStale(stagedBinary: String) async
     func terminate(_ process: SpawnedAppex) async
+    func allowGracefulExit(_ process: SpawnedAppex)
+}
+
+extension AppexSpawning {
+    func allowGracefulExit(_: SpawnedAppex) {}
 }
 
 struct SpawnedAppex: Hashable, Sendable {
@@ -219,6 +224,10 @@ final class AppexSpawner: AppexSpawning, Sendable {
     func killStale(stagedBinary: String) async {
         let processes = tracking.withLock { $0.removeAll(binaryPath: stagedBinary) }
         for process in processes { processKiller(process) }
+    }
+
+    func allowGracefulExit(_ process: SpawnedAppex) {
+        _ = tracking.withLock { $0.remove(process) }
     }
 
     func terminate(_ process: SpawnedAppex) async {
