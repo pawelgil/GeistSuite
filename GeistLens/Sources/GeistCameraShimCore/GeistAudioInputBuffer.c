@@ -10,6 +10,9 @@ struct GeistAudioInputBuffer {
     _Atomic size_t write;
     _Atomic size_t read;
     _Atomic size_t discardThrough;
+    size_t prerollFrames;
+    size_t prerollRemaining;
+    size_t observedDiscard;
     double sourceRate;
     double phase;
     float previous[2];
@@ -38,6 +41,18 @@ GeistAudioInputBuffer *geistAudioInputBufferCreate(AudioStreamBasicDescription f
     return buffer;
 }
 
+GeistAudioInputBuffer *geistAudioInputBufferCreateForCapture(AudioStreamBasicDescription format) {
+    double rate = format.mSampleRate;
+    if (!isfinite(rate) || rate < 8000 || rate > 192000) return NULL;
+    size_t capacity = (size_t)fmax(16384, ceil(rate / 2));
+    GeistAudioInputBuffer *buffer = geistAudioInputBufferCreate(format, capacity);
+    if (!buffer) return NULL;
+    // Preserve a 120 ms reserve across the switch from 100 ms idle packets to paced speech.
+    buffer->prerollFrames = (size_t)ceil(rate * 120 / 1000);
+    buffer->prerollRemaining = buffer->prerollFrames;
+    return buffer;
+}
+
 void geistAudioInputBufferDestroy(GeistAudioInputBuffer *buffer) {
     if (!buffer) return;
     free(buffer->samples);
@@ -55,6 +70,8 @@ void geistAudioInputBufferRequestDiscard(GeistAudioInputBuffer *buffer) {
 // Both producer and render callbacks must be quiescent during reset.
 void geistAudioInputBufferReset(GeistAudioInputBuffer *buffer) {
     if (!buffer) return;
+    buffer->prerollRemaining = buffer->prerollFrames;
+    buffer->observedDiscard = 0;
     atomic_store(&buffer->read, 0);
     atomic_store(&buffer->write, 0);
     atomic_store(&buffer->discardThrough, 0);
@@ -102,6 +119,19 @@ bool geistAudioInputBufferAppend(GeistAudioInputBuffer *buffer, const float *sam
     return admitted;
 }
 
+// Only render owns the countdown. Empty input cannot spend it, and even a single short
+// packet drains within the frame budget if the producer never sends another packet.
+static size_t leadingSilence(GeistAudioInputBuffer *buffer, size_t discard, size_t available, size_t frames) {
+    if (discard != buffer->observedDiscard) {
+        buffer->observedDiscard = discard;
+        buffer->prerollRemaining = buffer->prerollFrames;
+    }
+    if (available == 0) return 0;
+    size_t count = frames < buffer->prerollRemaining ? frames : buffer->prerollRemaining;
+    buffer->prerollRemaining -= count;
+    return count;
+}
+
 OSStatus geistAudioInputBufferRender(GeistAudioInputBuffer *buffer, AudioBufferList *output,
                                     UInt32 frames, AudioUnitRenderActionFlags *flags) {
     if (!buffer || !output) return kAudio_ParamError;
@@ -120,10 +150,16 @@ OSStatus geistAudioInputBufferRender(GeistAudioInputBuffer *buffer, AudioBufferL
     if (discard > read) read = discard;
     size_t write = atomic_load_explicit(&buffer->write, memory_order_acquire);
     size_t available = write - read;
+    size_t leading = leadingSilence(buffer, discard, available, frames);
+    size_t consumed = frames - leading < available ? frames - leading : available;
     bool silent = true;
     for (UInt32 frame = 0; frame < frames; frame++) {
         for (unsigned ch = 0; ch < channels; ch++) {
-            float value = frame < available ? buffer->samples[((read + frame) % buffer->capacity) * channels + ch] : 0;
+            float value = 0;
+            if (frame >= leading && frame - leading < consumed) {
+                size_t index = (read + frame - leading) % buffer->capacity;
+                value = buffer->samples[index * channels + ch];
+            }
             unsigned index = planar ? frame : frame * channels + ch;
             void *data = output->mBuffers[planar ? ch : 0].mData;
             if (floating) ((float *)data)[index] = value;
@@ -131,7 +167,7 @@ OSStatus geistAudioInputBufferRender(GeistAudioInputBuffer *buffer, AudioBufferL
             if (value != 0) silent = false;
         }
     }
-    atomic_store_explicit(&buffer->read, read + (frames < available ? frames : available), memory_order_release);
+    atomic_store_explicit(&buffer->read, read + consumed, memory_order_release);
     for (unsigned i = 0; i < buffers; i++) output->mBuffers[i].mDataByteSize = size;
     if (flags) {
         if (silent) *flags |= kAudioUnitRenderAction_OutputIsSilence;

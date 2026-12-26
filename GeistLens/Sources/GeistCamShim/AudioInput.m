@@ -128,7 +128,7 @@ static OSStatus inputInitialize(AudioUnit unit) {
     AudioInputState *state = findInput(unit);
     if (state && !state->started) {
         geistAudioInputBufferDestroy(state->buffer);
-        state->buffer = geistAudioInputBufferCreate(format, 16384);
+        state->buffer = geistAudioInputBufferCreateForCapture(format);
     }
     pthread_mutex_unlock(&s_mutex);
     return status;

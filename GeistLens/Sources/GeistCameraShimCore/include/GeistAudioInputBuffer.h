@@ -6,6 +6,7 @@
 typedef struct GeistAudioInputBuffer GeistAudioInputBuffer;
 
 GeistAudioInputBuffer *geistAudioInputBufferCreate(AudioStreamBasicDescription format, size_t capacity);
+GeistAudioInputBuffer *geistAudioInputBufferCreateForCapture(AudioStreamBasicDescription format);
 void geistAudioInputBufferDestroy(GeistAudioInputBuffer *buffer);
 void geistAudioInputBufferRequestDiscard(GeistAudioInputBuffer *buffer);
 void geistAudioInputBufferReset(GeistAudioInputBuffer *buffer);

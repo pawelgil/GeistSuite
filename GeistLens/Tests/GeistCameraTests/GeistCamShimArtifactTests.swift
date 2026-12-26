@@ -35,6 +35,7 @@ struct GeistCamShimArtifactTests {
         let lines = output.split(separator: "\n").map(String.init)
 
         #expect(lines.contains { $0.contains("(__TEXT,__text)") && containsSymbol("_audioInputEnable", in: $0) })
+        #expect(lines.contains { $0.contains("(__TEXT,__text)") && containsSymbol("_geistAudioInputBufferCreateForCapture", in: $0) })
         #expect(lines.contains { $0.contains("(__TEXT,__text)") && containsSymbol("_geistAudioInputBufferRender", in: $0) })
         #expect(lines.contains { containsSymbol("_interpose_\(interposed)", in: $0) })
     }

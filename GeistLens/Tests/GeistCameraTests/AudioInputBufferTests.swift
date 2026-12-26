@@ -4,6 +4,95 @@ import GeistCameraShimCore
 import Testing
 
 struct AudioInputBufferTests {
+    @Test func render_InterruptedSpeechAfterIdle_PreservesEveryFrameAcrossResumption() throws {
+        let sut = try createCaptureSUT()
+        defer { geistAudioInputBufferDestroy(sut) }
+        let idle = [Float](repeating: 0, count: 4800)
+        for _ in 1 ... 2 {
+            append(sut, samples: idle)
+            _ = render(sut, frames: idle.count)
+        }
+        let callback = 480
+        let expected = (1 ... 24).flatMap { [Int16](repeating: Int16($0 * 1024), count: callback) }
+        var output: [Int16] = []
+        for packet in 1 ... 24 {
+            if packet == 17 {
+                for _ in 1 ... 11 { output += render(sut, frames: callback) }
+            }
+            append(sut, samples: [Float](repeating: Float(packet) / 32, count: callback))
+            output += render(sut, frames: callback)
+        }
+        append(sut, samples: idle)
+        output += render(sut, frames: callback)
+
+        #expect(output.prefix(5760).allSatisfy { $0 == 0 })
+        #expect(output.dropFirst(5760).elementsEqual(expected))
+    }
+
+    @Test(arguments: [8000, 44100, 48000, 96000, 192000])
+    func render_ShortCapture_ReleasesTailWithinFrameBudget(rate: Int) throws {
+        let sut = try createCaptureSUT(rate: Double(rate))
+        defer { geistAudioInputBufferDestroy(sut) }
+        _ = render(sut, frames: rate)
+        append(sut, samples: [0.25, -0.5, 0], sampleRate: Double(rate))
+        let budget = rate * 120 / 1000
+
+        let result = render(sut, frames: budget + 3)
+
+        #expect(result.prefix(budget).allSatisfy { $0 == 0 })
+        #expect(Array(result.suffix(3)) == [8192, -16384, 0])
+    }
+
+    @Test(arguments: [true, false])
+    func render_NewCapture_DropsOldSamplesAndRearmsPlayout(reset: Bool) throws {
+        let sut = try createCaptureSUT()
+        defer { geistAudioInputBufferDestroy(sut) }
+        append(sut, samples: [Float](repeating: 0.5, count: 6001))
+        #expect(render(sut, frames: 5761).last == 16384)
+        if reset {
+            geistAudioInputBufferReset(sut)
+        } else {
+            geistAudioInputBufferRequestDiscard(sut)
+        }
+        append(sut, samples: [-0.5, 0.25, 0])
+
+        let result = render(sut, frames: 5762)
+
+        #expect(result.prefix(5760).allSatisfy { $0 == 0 })
+        #expect(Array(result.suffix(2)) == [-16384, 8192])
+    }
+
+    @Test func render_HighestCaptureRate_AcceptsTwoResampledIdlePacketsBeforeFirstRead() throws {
+        let sut = try createCaptureSUT(rate: 192000)
+        defer { geistAudioInputBufferDestroy(sut) }
+        append(sut, samples: [Float](repeating: 0.25, count: 4800))
+        append(sut, samples: [Float](repeating: -0.5, count: 4800))
+
+        let result = render(sut, frames: 23040 + 38400 - 4)
+
+        #expect(result[23040] == 8192)
+        #expect(result.last == -16384)
+    }
+
+    @Test func render_PartialPreroll_CountsOnlyRenderedSilenceAndPreservesFlags() throws {
+        let sut = try createCaptureSUT()
+        defer { geistAudioInputBufferDestroy(sut) }
+        append(sut, samples: [0.5, -0.5, 0])
+
+        let leading = render(sut, frames: 5759, expectSilence: true)
+        let transition = render(sut, frames: 2, expectSilence: false)
+        let tail = render(sut, frames: 2, expectSilence: false)
+
+        #expect(leading.allSatisfy { $0 == 0 })
+        #expect(transition == [0, 16384])
+        #expect(tail == [-16384, 0])
+    }
+
+    @Test func createForCapture_InvalidRate_RejectsBeforeSizing() {
+        #expect(geistAudioInputBufferCreateForCapture(monoFormat(rate: .nan)) == nil)
+        #expect(geistAudioInputBufferCreateForCapture(monoFormat(rate: .infinity)) == nil)
+    }
+
     @Test func render_EmptyInput_ReplacesHostSamplesWithSilence() throws {
         let sut = try createSUT()
         defer { geistAudioInputBufferDestroy(sut) }
@@ -145,13 +234,20 @@ struct AudioInputBufferTests {
     }
 
     private func createSUT(sampleRate: Double = 48000, capacity: Int = 32) throws -> OpaquePointer {
-        let format = AudioStreamBasicDescription(
+        try #require(geistAudioInputBufferCreate(monoFormat(rate: sampleRate), capacity))
+    }
+
+    private func createCaptureSUT(rate: Double = 48000) throws -> OpaquePointer {
+        try #require(geistAudioInputBufferCreateForCapture(monoFormat(rate: rate)))
+    }
+
+    private func monoFormat(rate sampleRate: Double) -> AudioStreamBasicDescription {
+        AudioStreamBasicDescription(
             mSampleRate: sampleRate, mFormatID: kAudioFormatLinearPCM,
             mFormatFlags: kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked,
             mBytesPerPacket: 2, mFramesPerPacket: 1, mBytesPerFrame: 2,
             mChannelsPerFrame: 1, mBitsPerChannel: 16, mReserved: 0
         )
-        return try #require(geistAudioInputBufferCreate(format, capacity))
     }
 
     private func append(_ sut: OpaquePointer, samples: [Float], sampleRate: Double = 48000) {
@@ -161,14 +257,17 @@ struct AudioInputBufferTests {
         #expect(admitted)
     }
 
-    private func render(_ sut: OpaquePointer, frames: Int) -> [Int16] {
+    private func render(_ sut: OpaquePointer, frames: Int, expectSilence: Bool? = nil) -> [Int16] {
         var samples = [Int16](repeating: 1234, count: frames)
         samples.withUnsafeMutableBytes { bytes in
             var buffers = AudioBufferList(mNumberBuffers: 1, mBuffers: AudioBuffer(
                 mNumberChannels: 1, mDataByteSize: UInt32(bytes.count), mData: bytes.baseAddress
             ))
-            var flags: AudioUnitRenderActionFlags = []
+            var flags: AudioUnitRenderActionFlags = expectSilence == false ? .unitRenderAction_OutputIsSilence : []
             #expect(geistAudioInputBufferRender(sut, &buffers, UInt32(frames), &flags) == noErr)
+            if let expectSilence {
+                #expect(flags.contains(.unitRenderAction_OutputIsSilence) == expectSilence)
+            }
         }
         return samples
     }
