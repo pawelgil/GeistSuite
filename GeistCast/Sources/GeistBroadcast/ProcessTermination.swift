@@ -65,11 +65,15 @@ final class ProcessTermination: ProcessTerminationReceipt {
     }
 
     func forward(to target: ProcessTermination) {
+        observe { target.record($0) }
+    }
+
+    func observe(_ observer: @escaping @Sendable (Int32) -> Void) {
         let value = state.withLock { state -> Int32? in
             if let value = state.value { return value }
-            state.observers.append { target.record($0) }
+            state.observers.append(observer)
             return nil
         }
-        if let value { target.record(value) }
+        if let value { observer(value) }
     }
 }

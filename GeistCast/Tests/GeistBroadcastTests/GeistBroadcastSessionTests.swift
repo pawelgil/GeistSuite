@@ -399,6 +399,29 @@ import Testing
         await sut.stop()
     }
 
+    @Test(.timeLimit(.minutes(1)))
+    func start_processDiesBeforeHandshake_reportsTerminationAndAllowsRetry() async throws {
+        let sut = createSUT(spawner: AlreadyExitedSpawner())
+        var events = await sut.lifecycleEvents().makeAsyncIterator()
+        try await sut.start()
+        let host = try connectClient(toSocketOf: sut)
+        defer { close(host) }
+
+        for sequence in 1...2 {
+            try sendMessage(.userPressedStart(micEnabled: false), to: host)
+            let started = try requireProcessStarted(await events.next())
+            let end = try requireEnded(await events.next())
+
+            #expect(end.sequence == UInt64(sequence))
+            #expect(end.attemptID == started.attemptID)
+            #expect(end.processID == 42)
+            #expect(end.reason == .disconnected)
+            #expect(try await end.termination?.wait() == 70)
+            #expect(await sut.snapshot().lifecycle == .idle)
+        }
+        await sut.stop()
+    }
+
     @Test
     func start_SpawnFailsThenRetries_RestartsCaptureAndDiscardsOldVideo() async throws {
         let spawner = CancelRearmSpawner()
@@ -1173,6 +1196,18 @@ private final class ObservedLaunchError: Error, @unchecked Sendable {
 }
 
 private struct StubError: Error, Equatable {}
+
+private struct AlreadyExitedSpawner: AppexSpawning {
+    func spawn(stagedAppex: StagedAppex, simulatorUDID: String, simctlSetPath: String?,
+               environment: [String: String]) async throws -> SpawnedAppex {
+        let process = SpawnedAppex(binaryPath: stagedAppex.binaryPath, generation: UUID(), pid: 42)
+        process.termination.record(70)
+        return process
+    }
+
+    func killStale(stagedBinary: String) async {}
+    func terminate(_ process: SpawnedAppex) async {}
+}
 
 private final class StubFailingSpawner: AppexSpawning {
     func spawn(stagedAppex: StagedAppex,

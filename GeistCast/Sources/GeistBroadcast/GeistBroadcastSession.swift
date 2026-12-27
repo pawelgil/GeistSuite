@@ -878,6 +878,11 @@ public actor GeistBroadcastSession {
         }
         spawnedAppex = process
         announceProcess()
+        if extensionConnection == nil {
+            process.termination.observe { [weak self] _ in
+                Task { await self?.handleExitBeforeHandshake(attemptID: generation) }
+            }
+        }
         for peer in controlPeers.values {
             associateControlProcessIfKnown(peer.connection)
         }
@@ -885,6 +890,14 @@ public actor GeistBroadcastSession {
             disconnectedExtensionPeerPID = nil
             scheduleDisconnectedExtensionReap(process)
         }
+    }
+
+    private func handleExitBeforeHandshake(attemptID: UUID) {
+        guard attemptState.id == attemptID, extensionConnection == nil, pendingBroadcast != nil else { return }
+        endAttempt(reason: .disconnected)
+        spawnedAppex = nil
+        userConfirmedStart = false
+        failPendingStart(SessionError.extensionDiedBeforeStart)
     }
 
     private func failLaunch(_ error: any Error) {
