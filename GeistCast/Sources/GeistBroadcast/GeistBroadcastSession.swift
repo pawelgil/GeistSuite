@@ -56,6 +56,7 @@ public actor GeistBroadcastSession {
     private let appShimDylibPath: String?
     private let extensionShimDylibPath: String?
     private let additionalExtensionDylibPaths: [String]
+    private let additionalExtensionEnvironment: @Sendable (UUID) -> [String: String]
     private var controlTransport: BroadcastControlTransport?
     private var hostConnection: Connection?
     private var extensionConnection: Connection?
@@ -111,6 +112,7 @@ public actor GeistBroadcastSession {
         videoCapture: VideoCaptureConfig = .simulatorScreen,
         micAudio: MicAudioConfig = .systemMicrophone,
         additionalExtensionDylibPaths: [String] = [],
+        additionalExtensionEnvironment: @escaping @Sendable (UUID) -> [String: String] = { _ in [:] },
         delegate: (any GeistBroadcastSessionDelegate)? = nil,
     ) async throws {
         let resolved = try await ExtensionDiscovery.resolve(
@@ -137,6 +139,7 @@ public actor GeistBroadcastSession {
             appShimDylibPath: appShim,
             extensionShimDylibPath: extShim,
             additionalExtensionDylibPaths: additionalExtensionDylibPaths,
+            additionalExtensionEnvironment: additionalExtensionEnvironment,
         )
     }
 
@@ -153,6 +156,7 @@ public actor GeistBroadcastSession {
         appShimDylibPath: String? = nil,
         extensionShimDylibPath: String? = nil,
         additionalExtensionDylibPaths: [String] = [],
+        additionalExtensionEnvironment: @escaping @Sendable (UUID) -> [String: String] = { _ in [:] },
     ) {
         simulator = simulatorUDID
         self.hostBundleID = hostBundleID
@@ -177,6 +181,7 @@ public actor GeistBroadcastSession {
         self.appShimDylibPath = appShimDylibPath
         self.extensionShimDylibPath = extensionShimDylibPath
         self.additionalExtensionDylibPaths = additionalExtensionDylibPaths
+        self.additionalExtensionEnvironment = additionalExtensionEnvironment
         mediaSources = BroadcastMediaSources(
             simulator: simulatorUDID, simctlSetPath: simctlSetPath,
             videoCapture: videoCapture, micAudio: micAudio, makeSink: { frameTransport.sink },
@@ -849,7 +854,7 @@ public actor GeistBroadcastSession {
                 stagedAppex: staged,
                 simulatorUDID: simulator,
                 simctlSetPath: simctlSetPath,
-                environment: extensionLaunchEnv(),
+                environment: extensionLaunchEnv(attemptID: generation),
             )
             attempt.forwardTermination(from: process.termination)
             await registerProcess(process, generation: generation)
@@ -899,7 +904,7 @@ public actor GeistBroadcastSession {
         launchGeneration = nil
     }
 
-    private func extensionLaunchEnv() throws -> [String: String] {
+    private func extensionLaunchEnv(attemptID: UUID) throws -> [String: String] {
         var env: [String: String] = [
             "GEISTCAST_SOCKET": socketPath,
             "GEISTCAST_HOST_SOCKET": frameTransport.path,
@@ -921,7 +926,7 @@ public actor GeistBroadcastSession {
             .path
         env["DYLD_FRAMEWORK_PATH"] = "\(appPath)/Frameworks:\(appPath)/PackageFrameworks"
         env["DYLD_LIBRARY_PATH"] = "\(appPath)/Frameworks:\(appPath)/PackageFrameworks"
-        return env
+        return env.merging(additionalExtensionEnvironment(attemptID)) { standard, _ in standard }
     }
 
     private func frameTransportFailed() {

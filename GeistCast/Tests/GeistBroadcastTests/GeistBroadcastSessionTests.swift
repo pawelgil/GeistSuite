@@ -339,7 +339,8 @@ import Testing
         let sut = createSUT(
             spawner: spawner,
             extensionShimDylibPath: shim,
-            additionalExtensionDylibPaths: [additional]
+            additionalExtensionDylibPaths: [additional],
+            additionalExtensionEnvironment: { ["ATTEMPT_ID": $0.uuidString, "DYLD_INSERT_LIBRARIES": "override"] }
         )
         try await sut.start()
         let fd = try connectClient(toSocketOf: sut)
@@ -350,6 +351,8 @@ import Testing
         try sendMessage(.userPressedStart(micEnabled: false), to: fd)
         await spawner.firstCall.wait()
 
+        let attemptID = try #require(await sut.snapshot().attemptID)
+        #expect(spawner.calls.first?.env["ATTEMPT_ID"] == attemptID.uuidString)
         #expect(spawner.calls.first?.env["DYLD_INSERT_LIBRARIES"] == "\(additional):\(shim)")
 
         await sut.stop()
@@ -486,18 +489,21 @@ import Testing
         let releaseTracker = SessionArtifactReleaseTracker()
         let stager = FakeStager(releaseTracker: releaseTracker)
         let spawner = SpySpawner()
-        let sut = createSUT(stager: stager, spawner: spawner)
+        let sut = createSUT(stager: stager, spawner: spawner, additionalExtensionEnvironment: { ["ATTEMPT_ID": $0.uuidString] })
         try await sut.start()
         let hostFD = try connectClient(toSocketOf: sut)
         defer { close(hostFD) }
 
         try sendMessage(.userPressedStart(micEnabled: false), to: hostFD)
         await spawner.firstCall.wait()
+        let first = try #require(await sut.snapshot().attemptID)
         try sendMessage(.userCancelledStart, to: hostFD)
         try sendMessage(.userPressedStart(micEnabled: false), to: hostFD)
 
         await spawner.callCountReached(2)
-        #expect(spawner.calls.count == 2)
+        let second = try #require(await sut.snapshot().attemptID)
+        #expect(first != second)
+        #expect(spawner.calls.map { $0.env["ATTEMPT_ID"] } == [first.uuidString, second.uuidString])
         #expect(stager.appexPaths.count == 1)
         #expect(releaseTracker.releaseCount == 0)
 
@@ -827,7 +833,8 @@ import Testing
         spawner: any AppexSpawning = SpySpawner(),
         video: any VideoFrameProducer = SilentVideoProducer(),
         extensionShimDylibPath: String? = nil,
-        additionalExtensionDylibPaths: [String] = []
+        additionalExtensionDylibPaths: [String] = [],
+        additionalExtensionEnvironment: @escaping @Sendable (UUID) -> [String: String] = { _ in [:] }
     ) -> GeistBroadcastSession {
         GeistBroadcastSession(
             simulatorUDID: simulator,
@@ -841,7 +848,8 @@ import Testing
             spawner: spawner,
             appShimDylibPath: nil,
             extensionShimDylibPath: extensionShimDylibPath,
-            additionalExtensionDylibPaths: additionalExtensionDylibPaths
+            additionalExtensionDylibPaths: additionalExtensionDylibPaths,
+            additionalExtensionEnvironment: additionalExtensionEnvironment
         )
     }
 
