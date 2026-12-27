@@ -624,7 +624,11 @@ public actor GeistBroadcastSession {
         case .helloHost:
             connectHost(connection)
 
-        case let .helloExtension(extensionBundleID):
+        case let .helloExtension(extensionBundleID, attemptID):
+            if let attemptID, attemptID != attemptState.id {
+                controlTransport?.shutdown(connection.id)
+                return
+            }
             connectExtension(connection, bundleID: extensionBundleID)
 
         case let .userPressedStart(micEnabled):
@@ -919,6 +923,7 @@ public actor GeistBroadcastSession {
 
     private func extensionLaunchEnv(attemptID: UUID) throws -> [String: String] {
         var env: [String: String] = [
+            "GEISTCAST_ATTEMPT_ID": attemptID.uuidString,
             "GEISTCAST_SOCKET": socketPath,
             "GEISTCAST_HOST_SOCKET": frameTransport.path,
         ]

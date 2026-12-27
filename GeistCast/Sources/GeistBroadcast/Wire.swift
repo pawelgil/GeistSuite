@@ -130,7 +130,7 @@ enum WireMessage: Equatable, Sendable {
     case broadcastStarted(Broadcast)
     case broadcastEnded(Broadcast)
     case helloHost
-    case helloExtension(extensionBundleID: String)
+    case helloExtension(extensionBundleID: String, attemptID: UUID? = nil)
     case state(recording: Bool, broadcast: Broadcast?, micEnabled: Bool, macOSMicAuthorized: Bool, micEnabledByDefault: Bool)
     case userPressedStart(micEnabled: Bool)
     case userCancelledStart
@@ -244,7 +244,9 @@ struct WireDecoder {
             return .helloHost
         case "extension":
             guard let bundleID = json["extensionBundleID"] as? String else { return nil }
-            return .helloExtension(extensionBundleID: bundleID)
+            guard let raw = json["attemptID"] else { return .helloExtension(extensionBundleID: bundleID) }
+            guard let text = raw as? String, let id = UUID(uuidString: text) else { return nil }
+            return .helloExtension(extensionBundleID: bundleID, attemptID: id)
         default:
             return nil
         }
@@ -302,8 +304,10 @@ struct WireEncoder {
             return broadcastObject(b, type: "ended")
         case .helloHost:
             return ["type": "hello", "role": "host"]
-        case .helloExtension(let bundleID):
-            return ["type": "hello", "role": "extension", "extensionBundleID": bundleID]
+        case .helloExtension(let bundleID, let attemptID):
+            var hello = ["type": "hello", "role": "extension", "extensionBundleID": bundleID]
+            hello["attemptID"] = attemptID?.uuidString
+            return hello
         case .state(let recording, let broadcast, let micEnabled, let macOSMicAuthorized, let micEnabledByDefault):
             var obj: [String: Any] = [
                 "type": "state",

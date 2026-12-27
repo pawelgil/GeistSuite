@@ -269,6 +269,7 @@ private extension WireMessage {
         .broadcastStarted(makeBroadcast()),
         .broadcastEnded(makeBroadcast()),
         .helloHost,
+        .helloExtension(extensionBundleID: "com.ext", attemptID: UUID()),
         .helloExtension(extensionBundleID: "com.ext"),
         .state(recording: true, broadcast: makeBroadcast(),
                micEnabled: true, macOSMicAuthorized: true, micEnabledByDefault: false),

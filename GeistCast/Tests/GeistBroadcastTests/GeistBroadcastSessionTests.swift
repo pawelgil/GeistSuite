@@ -527,11 +527,39 @@ import Testing
         let second = try #require(await sut.snapshot().attemptID)
         #expect(first != second)
         #expect(spawner.calls.map { $0.env["ATTEMPT_ID"] } == [first.uuidString, second.uuidString])
+        #expect(spawner.calls.map { $0.env["GEISTCAST_ATTEMPT_ID"] } == [first.uuidString, second.uuidString])
         #expect(stager.appexPaths.count == 1)
         #expect(releaseTracker.releaseCount == 0)
 
         await sut.stop()
         #expect(await waitUntil { releaseTracker.releaseCount == 1 })
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func helloExtension_afterRetry_closesLatePeerAndAcceptsCurrentAttempt() async throws {
+        let sut = createSUT()
+        var events = await sut.lifecycleEvents().makeAsyncIterator()
+        try await sut.start()
+        let host = try connectClient(toSocketOf: sut)
+        defer { close(host) }
+        try sendMessage(.userPressedStart(micEnabled: false), to: host)
+        let first = try requireProcessStarted(await events.next())
+        try sendMessage(.userCancelledStart, to: host)
+        _ = try requireEnded(await events.next())
+        try sendMessage(.userPressedStart(micEnabled: false), to: host)
+        let replacement = try requireProcessStarted(await events.next())
+
+        let late = try connectClient(toSocketOf: sut)
+        defer { close(late) }
+        try sendMessage(.helloExtension(extensionBundleID: "com.test.host.cast", attemptID: first.attemptID), to: late)
+        await #expect(throws: SocketReadError.closed) { try await readWireMessage(from: late) }
+
+        let fresh = try connectClient(toSocketOf: sut)
+        defer { close(fresh) }
+        try sendMessage(.helloExtension(extensionBundleID: "com.test.host.cast", attemptID: replacement.attemptID), to: fresh)
+        guard case .begin = try await readWireMessage(from: fresh) else { throw TestError.socket }
+        #expect(await sut.snapshot().attemptID == replacement.attemptID)
+        await sut.stop()
     }
 
     @Test

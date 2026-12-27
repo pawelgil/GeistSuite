@@ -155,11 +155,12 @@ void GC_StartLifecycleDriver(void) {
         }
 
         NSString *extBundleID = [[NSBundle mainBundle] bundleIdentifier] ?: @"";
-        NSDictionary *hello = @{
+        NSMutableDictionary *hello = [@{
             @"type": @"hello",
             @"role": @"extension",
             @"extensionBundleID": extBundleID,
-        };
+        } mutableCopy];
+        hello[@"attemptID"] = NSProcessInfo.processInfo.environment[@"GEISTCAST_ATTEMPT_ID"];
         NSData *helloData = [NSJSONSerialization dataWithJSONObject:hello options:0 error:nil];
         NSString *helloLine = [[NSString alloc] initWithData:helloData encoding:NSUTF8StringEncoding];
         GC_WriteControlLine([helloLine stringByAppendingString:@"\n"]);
